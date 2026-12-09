@@ -1,0 +1,422 @@
+# BitChord x Spotify: codebase map and port plan
+
+This is the map for turning this fork into a personal Android app that keeps
+BitChord's screens, navigation, theming and now-playing screen, with the user's
+Spotify library underneath:
+
+- **Login:** Spotify Auth library (`com.spotify.android:auth`), PKCE / token flow,
+  Client ID and redirect URI from `local.properties` (written by CI from secrets).
+- **Browsing:** Spotify Web API (`https://api.spotify.com/v1/...`) with the
+  user's access token.
+- **Playback:** Spotify App Remote SDK (`spotify-app-remote-release-*.aar`). The
+  official Spotify app plays the audio; this app only sends commands and reads
+  player state. Never librespot, never anything that pulls raw audio.
+
+Only the phone app (`:app`, `dev` flavor, applicationId `com.hood.bitchordspot`)
+matters. `:tv`, `:wearos`, `web/`, `backend/` and the desktop target are out of
+scope and can be left alone as long as `:app:assembleDevDebug` builds.
+
+All paths below are relative to the repo root. Package root is
+`com.music.bitchord`. Abbreviations:
+
+- `APP` = `app/src/main/java/com/music/bitchord`
+- `SH` = `shared/src/jvmSharedMain/kotlin/com/music/bitchord`
+- `SHC` = `shared/src/commonMain/kotlin/com/music/bitchord`
+- `UI` = `sharedUi/src/jvmSharedMain/kotlin/com/music/bitchord/ui`
+
+---
+
+## 1. Module layout
+
+| Module | What lives there | Port relevance |
+|---|---|---|
+| `:shared` (KMP: `commonMain`, `jvmSharedMain`) | Data models, Innertube client, `YtMusicRepository`, lyrics providers, TopPicks, queue timeline helpers | Models stay; Innertube is replaced by a Spotify repository |
+| `:sharedUi` (KMP, Compose Multiplatform) | Home / Explore / Mixes / Library / Search screens, the whole now-playing player (`ui/player/*`), theme, components | **Keep as is.** Screens take plain models and callbacks, no network code |
+| `:app` (Android) | `MainActivity` (all wiring), `MainViewModel` (all loading), `PlaybackService` (Media3 + ExoPlayer), auth, downloads, sources, settings, Android-only screens | Most changes happen here |
+| `:tv`, `:wearos` | TV and watch apps | Not built by CI (`-Pbitchord.bundleWear=false`); ignore |
+
+Build: `app/build.gradle.kts` reads `local.properties` into `localProps`
+(lines ~24-40) and turns keys into `buildConfigField`s. Flavors: `dev`
+(applicationId `com.hood.bitchordspot`) and `prod`. AARs go in `app/libs/`
+(already holds `onnxruntime-android-1.28.0-automix.aar`, referenced with
+`implementation(files("libs/..."))`).
+
+---
+
+## 2. Where the Innertube (YouTube Music) calls live
+
+### 2.1 Low level: `SH/data/innertube/`
+
+| File | Class / object | Role |
+|---|---|---|
+| `Innertube.kt` | `object Innertube` | Raw HTTP client for `music.youtube.com/youtubei/v1`. `browse()`, `browseMobile()`, `browseContinuation()`, `next()`, `webNext()`, `nextPlaylist()`, `search()`, `searchContinuation()`, `searchSuggestions()`, `searchTypeahead()`, `accountMenu()`, `accountsList()`, `accountSwitcher()`, `rate()`, `ratePlaylist()`, `setSubscribed()`, `sendFeedback()`, `createPlaylist()`, `deletePlaylist()`, `addToPlaylist()`, `removeFromPlaylist()`, `movePlaylistItems()`, `renamePlaylist()`, `playbackTracking()`, `pingPlayback()`, `pingWatchtime()`, `ensureVisitorData()`, `selectChannel()`, `ensureSessionScope()`. Returns `JsonObject`. |
+| `InnertubeParser.kt` | `object InnertubeParser` | Turns Innertube JSON into `Song`, `HomeShelf`, `ShelfItem`, `BrowseItem`, `ArtistPage`, etc. Also `artistFromSubtitle()` used directly by `MainActivity`. |
+| `StreamResolver.kt` | `object StreamResolver` | Resolves a videoId into a playable googlevideo URL (player clients, signature, PoToken). |
+| `PlayerClient.kt`, `InnerTubeXResolver.kt`, `potoken/*` | | Stream-resolution helpers (InnerTubeX AAR, NewPipeExtractor, PoToken). |
+| `UploadedTracks.kt` | | YouTube Music uploads. |
+
+Android side: `APP/data/innertube/AndroidStreamHooks.kt` (wires InnerTubeX
+into the stream resolver), `APP/data/innertube/PlaybackTracker.kt`
+(watch-time pings back to YouTube), `APP/data/innertube/potoken/`.
+
+### 2.2 The facade: `SH/data/YtMusicRepository.kt` -> `object YtMusicRepository`
+
+Almost every caller goes through this object, so it is the seam to replace.
+Every function returns `Result<T>` via a private `call(key) { ... }` wrapper.
+
+| Function | Returns | Used by |
+|---|---|---|
+| `home()`, `moreHome(token)`, `homeSupplement(browseId)`, `homeRecentlyPlayed()` | `HomeFeed` / `List<HomeShelf>` / `HomeShelf?` | `MainViewModel.loadHome()`, `loadMoreHome()`; `PlaybackService` (Android Auto) |
+| `quickPicks()`, `recents()`, `history()`, `recentHistory()`, `removeFromHistory(token)` | `List<Song>` | Home, History, Android Auto, TopPicks |
+| `moodAndGenres()`, `moodGenreShelves(browseId, params)`, `moodGenreArtwork()` | `List<MoodGenreSection>` / `List<HomeShelf>` | Explore tab (`MainViewModel.loadExplore()`, `openMoodGenre()`) |
+| `mixedForYou()`, `mixedForYouKeyed()` | `List<ShelfItem>` / `List<KeyedMix>` | Mixes tab (`MainViewModel.loadMixes()`), TopPicks |
+| `searchPage(query, filter)`, `searchContinuation()`, `search()`, `searchSuggestions()`, `searchTypeahead()` | `SearchPage` / `List<SearchResult>` / `List<String>` | Search tab, `MainActivity` (artist lookup), `Autoplay`, `YouTubeSource`, `TrackAnalyzer`, `ArtistFacts`, `LyricsShareVideo` |
+| `library()`, `syncLikedMusic()`, `libraryPlaylists()`, `userPlaylists()` | `LibraryPage` / `List<ShelfItem>` / `List<UserPlaylist>` | Library tab, playlist picker, Android Auto |
+| `browseSongs(browseId)`, `moreSongs(token)`, `allSongs(browseId)`, `playlistEntries(browseId)` | `SongPage` / `List<Song>` | Album / playlist detail pages, `PlaylistSync`, `PlaybackService` |
+| `artistPage(browseId)`, `artistLanding(browseId)`, `findArtistPageId(name)` | `ArtistPage` / `String?` | Artist detail page, `AndroidAppUiHost`, TopPicks |
+| `radio(videoId)`, `watchQueue(target)`, `playlistAsAudio(id)` | `List<Song>` | Autoplay / stations, TopPicks |
+| `songMenu(videoId)`, `rate(videoId, status)`, `setLibraryStatus(token)`, `releaseLibraryState()`, `setSaved()`, `setSubscribed()`, `playlistOwned()` | | Like button, long-press song menu, save album, follow artist |
+| `createPlaylist()`, `addToPlaylist()`, `removeFromPlaylist()`, `reorderPlaylist()`, `renamePlaylist()`, `deletePlaylist()` | | Playlist editing (`MainViewModel`) |
+| `account()`, `accountChannels()` | `Account` / `List<AccountChannel>` | Signed-in header, account settings |
+| `resolveAudio(song)`, `resolveVideo(song)`, `cachedAudioVersion()`, `cachedVideoVersion()`, `rememberVideoVersion()`, `versionTimeMap()`, `trackLinks(videoId)` | | Audio/video version switching in the player (YouTube-only feature) |
+| constants `HOME`, `LIKED`, `PLAYLISTS`, `RECENT` | | Browse ids used by `LibraryScreen`, `Downloads`, `PlaylistSync`, `MainActivity` |
+
+Call counts per file (`grep YtMusicRepository`): `MainViewModel.kt` 64,
+`PlaybackService.kt` 37, `MainActivity.kt` 23, `download/PlaylistSync.kt` 13,
+`SH/data/TopPicks.kt` 11, then 1-3 each in `SpotifyImporter.kt`,
+`playback/Autoplay.kt`, `ui/player/LyricsShareVideo.kt`, `ui/AndroidAppUiHost.kt`,
+`playback/smart/TrackAnalyzer.kt`, `playback/DirectSourceGate.kt`,
+`data/stats/ListeningRecorder.kt`, `data/stats/ArtistFacts.kt`,
+`data/sources/YouTubeSource.kt`, `download/Downloads.kt`,
+`UI/screens/LibraryScreen.kt` (the `PLAYLISTS` constant only),
+`SH/data/SongInfoRepository.kt`, `SH/data/model/ArtistCredits.kt`.
+
+Direct `Innertube.` use outside the repository: `PlaybackService.kt` (13),
+`MainViewModel.kt` (12, account/session scope), `PlaybackTracker.kt`,
+`SongInfoRepository.kt`, `lyrics/YouTubeLyrics.kt`, `BitChordApplication.kt`
+(`Innertube.appLanguage`, visitor data), `ui/replay/year/BestParts.kt`.
+
+### 2.3 Other YouTube-shaped plumbing
+
+- **Stream sources:** `APP/data/sources/` -> `MusicSource.kt` (`SourceStream`),
+  `SourceResolver.kt` (`object SourceResolver`: `resolve()`,
+  `youtubeFallback()`, `substituteForYouTube()`, `targetIn(uri)`),
+  `YouTubeSource.kt`, `JioSaavnSource.kt`, `AddonSource.kt`, `ModuleSource.kt`,
+  `SourceRegistry.kt`. `SH/data/sources/TrackMatcher.kt`.
+- **Downloads / cache:** `APP/download/*` (`Downloads.kt`, `Downloader.kt`,
+  `PlaylistSync.kt`, `DownloadStore.kt`), `APP/playback/AudioCache.kt`,
+  `ChunkedDataSource.kt`, `StreamChoice.kt`, `QualityUpgrade.kt`.
+  None of this can exist with App Remote (no audio bytes reach the app).
+- **Existing Spotify code (cookie / web-player based, must be replaced):**
+  - `SH/data/spotify/SpotifyLibrary.kt` -> `object SpotifyLibrary`
+    (`playlists()`, `tracks()`, `cover()`, `LIKED_ID`, `SPOTIFY_PAGE_PREFIX = "spotify:playlist:"`,
+    data classes `SpotifyPlaylist`, `SpotifyTrack`). It calls the private
+    `api-partner.spotify.com/pathfinder` GraphQL with a web-player bearer that
+    `APP/data/canvas/SpotifyToken.kt` mints inside a WebView
+    (`APP/auth/SpotifyLoginScreen.kt`). Wired in
+    `APP/BitChordApplication.kt` (`SpotifyLibrary.auth = ...`).
+  - `SH/data/spotify/SpotifyImporter.kt` (imports a Spotify playlist and
+    matches each track to YouTube via `matchTrack()`).
+  - `SHC/data/model/SpotifyMatch.kt` (`SPOTIFY_PENDING_PREFIX = "sp:"`,
+    `SPOTIFY_MISSING_PREFIX`, `Song.isUnresolvedSpotify`).
+  - `APP/data/spotify/LocalPlaylistStore.kt`, `APP/ui/screens/SpotifyLibraryScreen.kt`,
+    `APP/ui/screens/SpotifyCanvasAuthScreen.kt`, `APP/ui/components/SpotifyImportAlert.kt`,
+    `APP/data/canvas/SpotifyCanvas.kt`.
+  - `MainViewModel.openSpotifyPage()` (~line 3067), reached from
+    `openDetail()` when `browseId` starts with `SPOTIFY_PAGE_PREFIX`.
+  - Route `AppRoute.Spotify` in `APP/ui/navigation/AppNavigator.kt`.
+  The Web API port should replace `SpotifyLibrary`'s internals with official
+  endpoints and drop the "match to YouTube" step entirely.
+
+---
+
+## 3. Data models the UI consumes
+
+All in `SHC/data/model/Models.kt` unless noted. They are plain data classes;
+the plan is to **keep them** and fill them from Spotify.
+
+### `Song` (the track model, used everywhere)
+
+```kotlin
+data class Song(
+    val videoId: String,          // universal track id; key for queue, likes, history
+    val title: String,
+    val artist: String,           // display credit line
+    val thumbnailUrl: String?,
+    val durationText: String? = null,   // "m:ss"; Song.durationMillis() parses it
+    val artistId: String? = null,       // lead artist's browse id
+    val artists: List<ArtistRef> = emptyList(),  // ArtistRef(name, browseId)
+    val albumId: String? = null,
+    val albumName: String? = null,
+    val isVideo: Boolean = false,
+    val setVideoId: String? = null,     // YouTube playlist entry id (for remove/reorder)
+    val queueTier: QueueTier = QueueTier.CONTEXT,
+    val queueEntryId: String? = null,
+    val trackNumber: Int? = null,
+    val isExplicit: Boolean? = null,
+    val playbackSource: String? = null, val playbackSourceType: PlaybackSourceType? = null,
+    val playbackSourceId: String? = null,
+    val feedbackToken: String? = null,
+    /* plus local-file / download / quality fields */
+)
+```
+
+Spotify mapping: `videoId = "spotify:track:<id>"` (the track URI, which is
+exactly what App Remote `play()`/`queue()` take), `artistId`/`ArtistRef.browseId
+= "spotify:artist:<id>"`, `albumId = "spotify:album:<id>"`, `thumbnailUrl` =
+largest `album.images[].url`, `durationText` from `duration_ms`,
+`isExplicit = explicit`, `setVideoId` unused (Spotify removes by URI + position).
+Note `Song.artworkAt(px)` / `String.artworkAt()` rewrite Google image size
+hints; they must pass Spotify `i.scdn.co` URLs through unchanged (`artworkAt()` only rewrites `w<n>-h<n>` hints and Google/YouTube
+hosts, so `i.scdn.co` URLs already pass through unchanged).
+
+### Album / artist / playlist
+
+There is no separate Album/Artist/Playlist class. Releases are identified by a
+`browseId` plus `BrowseType { ALBUM, ARTIST, PLAYLIST, OTHER }` and shown as:
+
+- `ShelfItem(title, subtitle, thumbnailUrl, videoId?, browseId?, isVideo, ...)` – a card in a shelf.
+- `BrowseItem(browseId, title, subtitle, thumbnailUrl, type)` – a search hit.
+- `HomeShelf(title, items: List<ShelfItem>, subtitle, moreBrowseId, moreParams, layout: ShelfLayout)` – a row of cards.
+- `DetailPage(browseId, title, subtitle, thumbnailUrl, songs: UiState<List<Song>>, type, continuation, sections: List<HomeShelf>, suggestedSongs, library: LibraryState?, description, subscriberCountText, monthlyListenerCount, subscription: SubscriptionState?)` – album / playlist / artist page, held on `MainViewModel.detailStack`.
+- `ArtistPage(songs, moreSongsBrowseId, sections, thumbnailUrl, name, description, subscriberCountText, monthlyListenerCount, subscription, radio, shuffle)` – repository result for an artist, folded into a `DetailPage`.
+- `UserPlaylist(playlistId, title, subtitle, thumbnailUrl)` with `browseId = "VL$playlistId"` – the user's editable playlists (playlist picker). **YouTube-specific `VL` prefix;** Spotify needs its own mapping.
+- `LibraryPage(likedSongs, librarySongs, shelves, likedContinuation, isEmpty)` – Library tab.
+- `HomeFeed(shelves, continuation)`, `MoodGenreSection(title, items: List<MoodGenre>)`, `MoodGenre(title, browseId, params, thumbnailUrl, stripeColor)`, `KeyedMix(item, englishTitle)`.
+- `SearchResult` sealed: `TopTrack(song)`, `Track(song)`, `Browse(item)`. `SearchFilter` enum carries Innertube `params` strings (replace with Spotify `type=` values).
+- `Account(name, email, thumbnailUrl, ...)`, `AccountChannel(...)` (YouTube brand channels; drop).
+- `LikeStatus { LIKE, DISLIKE, INDIFFERENT }` (Spotify has no dislike), `SongMenu(likeStatus, inLibrary, addToLibraryToken, removeFromLibraryToken)`, `LibraryState(playlistId, saved)`, `SubscriptionState(channelId, subscribed)`.
+- `UiState<T>`: `Loading`, `Success(data)`, `Error(message)`.
+- Other: `SHC/data/model/TopPicks.kt` (`TopPick`, `TopPickMood`), `SH/data/model/ArtistCredits.kt`, `SH/data/model/SearchHistoryEntity.kt`, `SH/playback/QueueTimeline.kt` (`QueueSource(title, type, id)`).
+
+`MainViewModel.browseTypeOf(browseId)` (companion, ~line 2819) decides
+ALBUM/ARTIST/PLAYLIST from download/local prefixes and YouTube id prefixes
+(`UC` for artists, ...). With Spotify URIs this becomes
+trivial (`spotify:album:` / `spotify:artist:` / `spotify:playlist:`).
+
+---
+
+## 4. Playback service and how the now-playing UI gets its state
+
+### 4.1 Service: `APP/playback/PlaybackService.kt` -> `class PlaybackService : MediaLibraryService()`
+
+- ~11,000 lines. `onCreate()` (~line 1434) builds an `ExoPlayer`
+  (`ExoPlayer.Builder` ~line 4204) with a `ResolvingDataSource` whose resolver
+  (~line 1547) turns the item URI `bitchord://watch?v=<videoId>` into a stream
+  URL via `SourceResolver` / `StreamResolver`.
+- `CrossfadeController` (`APP/playback/CrossfadeController.kt`) rides on top as
+  volume automation; `StableSessionPlayer` (`APP/playback/StableSessionPlayer.kt`,
+  a `SimpleBasePlayer` facade that projects a delegate `Player`) is what the
+  `MediaLibrarySession` actually exposes:
+  `MediaLibrarySession.Builder(this, facade, MediaLibraryCallback())` (~line 2014).
+- `inner class MediaLibraryCallback : MediaLibrarySession.Callback` (~line 9514):
+  `onCustomCommand` (queue undo/move, autoplay, shuffle, version swap, bounded
+  context...), `onGetLibraryRoot` / `onGetChildren` / `onGetItem` / `onSearch`
+  (Android Auto browse tree, backed by `YtMusicRepository.home`, `recents`,
+  `quickPicks`, `libraryPlaylists`, `userPlaylists`, `browseSongs`),
+  `onSetMediaItems` / `onAddMediaItems` -> `resolveMediaItems()`.
+- Custom action constants at the top of the file (`ACTION_TOGGLE_AUTOPLAY`,
+  `ACTION_TOGGLE_FAVORITE`, `ACTION_TOGGLE_SHUFFLE`, `ACTION_START_STATION`,
+  `ACTION_SWAP_VERSION`, `ACTION_UPGRADE_QUALITY`, `ACTION_QUEUE_*`, ...) and
+  `APP/playback/QueueScreenUndo.kt`.
+- Supporting audio-pipeline code that becomes dead with App Remote:
+  `AudioCache.kt`, `ChunkedDataSource.kt`, `CrossfadeController.kt`,
+  `EqualizerProcessor.kt`, `LoudnessProcessor.kt`, `SpatialAudioProcessor.kt`,
+  `TransitionFilterProcessor.kt`, `QualityUpgrade.kt`, `StreamChoice.kt`,
+  `audio/*` (bit-perfect USB, precision sink), `dsd/*`, `loopmix/*`, `smart/*`
+  (AutoMix / `TrackAnalyzer`), `cast/*`.
+
+### 4.2 Client side: `APP/playback/PlayerConnection.kt`
+
+- `@Composable fun rememberMediaController(): MediaController?` binds to
+  `PlaybackService` with a `SessionToken`.
+- `@Composable fun rememberPlayerState(controller): PlayerState` listens to the
+  controller and produces:
+
+  ```kotlin
+  data class PlayerState(
+      val song: Song? = null, val isPlaying: Boolean = false,
+      val position: PlaybackPosition = PlaybackPosition(),   // sharedUi/src/jvmSharedMain/kotlin/com/music/bitchord/playback/PlaybackPosition.kt
+      val durationMs: Long = 0L, val error: String? = null, val isLoading: Boolean = false,
+      val repeatMode: Int = Player.REPEAT_MODE_OFF,
+      val queue: List<Song> = emptyList(), val queueIndex: Int = 0,
+      val hasPrevious: Boolean = false, val hasNext: Boolean = false,
+      val isQualityUpgraded: Boolean = false,
+  )
+  ```
+  Songs travel through the session as `MediaItem`s: `Song.toMediaItem()` /
+  `MediaItem.toSong()` / `Song.toSongBundle()` / `songFromBundle()` (all in
+  this file), metadata extras carry every `Song` field.
+- Commands: `MediaController.playSongs(songs, startIndex)`,
+  `playBoundedContext(...)`, `toggleAutoplay()`, `toggleShuffle()`,
+  `upgradeQuality()`, `swapToVersion()`, `setQueueDragActive()`.
+
+### 4.3 Who draws it
+
+- `APP/MainActivity.kt` (~line 1128): `val controller = rememberMediaController()`,
+  `val player = rememberPlayerState(controller)`.
+- Play entry points in `MainActivity`: `playFrom(allSongs, allIndex, source, ...)`
+  (~1579), `play` (~1646), `playRadio(song, source)` (~1682), `openTopPick`,
+  `playMood`, `addToQueue` (~1842), `playNext` (~1874). They build queues with
+  `SH/playback/QueueCoordinator` (`buildContextQueue`, `buildOneOffQueue`,
+  `buildPartyPlaybackQueue`) and call `controller.playSongs(...)`.
+- Full player: `UI/player/NowPlayingScreen.kt` -> `fun NowPlayingScreen(song,
+  isPlaying, isLoading, position, durationMs, queue, queueIndex, hasPrevious,
+  hasNext, repeatMode, shuffleEnabled, autoplayEnabled, likeStatus, onToggleLike,
+  onPlayPause, onNext, onPrevious, onSeek, onSeekFraction, onToggleShuffle,
+  onCycleRepeat, onJumpTo, onRemoveFromQueue, onMoveInQueue, onClearQueue,
+  onOpenAlbum, onOpenArtist, ...)`, called once from `MainActivity` (~line 2643)
+  with values from `player` and lambdas that call the controller.
+  Its parts: `PlayerControls.kt`, `PlayerQueue.kt`, `PlayerLyrics.kt`,
+  `LandscapePlayer.kt`, `ArtworkMeshBackdrop.kt`, `PlayerState.kt`
+  (`rememberPlayerArtwork`, `rememberPlayerScrub`, `rememberPlayerVolume`).
+- Mini player: `APP/ui/components/MiniPlayer.kt` -> `fun MiniPlayer(...)`,
+  called from `MainActivity` (~line 4444).
+- Platform hooks the player asks for: `interface PlayerHost`
+  (`UI/player/PlayerHost.kt`), implemented by
+  `APP/ui/player/AndroidPlayerHost.kt` and installed in `BitChordApplication`
+  with `PlayerPlatform.install(AndroidPlayerHost(this))`. Covers canvas
+  (`canvasFor`), music video, audio outputs, volume, cast, lyrics translation.
+- Lyrics: `MainViewModel.loadLyrics()` / `lyrics` StateFlow, providers in
+  `SH/data/lyrics/` (LrcLib, BetterLyrics, KuGou, Genius, ... are keyed by
+  title/artist/duration and keep working; `YouTubeLyrics.kt` needs Innertube).
+
+### 4.4 Port strategy for playback (recommended)
+
+Keep `PlaybackService` + `MediaLibrarySession` + `MediaController` so
+`rememberPlayerState`, `NowPlayingScreen`, `MiniPlayer`, the notification and
+lockscreen keep working unchanged. Replace the ExoPlayer delegate with a new
+`SpotifyRemotePlayer : SimpleBasePlayer` that:
+
+- connects with `SpotifyAppRemote.connect(context, ConnectionParams, listener)`;
+- maps `play/pause/seekTo/seekToNext/seekToPrevious/setShuffleModeEnabled/setRepeatMode`
+  to `PlayerApi.resume/pause/seekTo/skipNext/skipPrevious/setShuffle/setRepeat`;
+- maps "play this list from index i" to `PlayerApi.play(contextUri)` +
+  `skipToIndex(contextUri, i)` when the list is an album/playlist, or
+  `play(trackUri)` + `queue(trackUri)` for ad-hoc lists;
+- subscribes to `PlayerApi.subscribeToPlayerState()` and turns
+  `PlayerState.track` (uri, name, artist, album, duration, imageUri),
+  `isPaused`, `playbackPosition`, `playbackOptions` into SimpleBasePlayer
+  `State` (one `MediaItemData` built with `Song.toMediaItem()` so `toSong()`
+  round-trips);
+- artwork: `ImagesApi.getImage(imageUri)` or the Web API image URL.
+
+Queue contents beyond "now playing" are not exposed by App Remote; read
+`GET /v1/me/player/queue` from the Web API when the queue sheet opens.
+App Remote on-demand playback needs Spotify Premium and the Spotify app
+installed.
+
+---
+
+## 5. Screens and the data each needs
+
+Tabs are `TAB_HOME = 0`, `TAB_EXPLORE = 1`, `TAB_RADIO = 2` (Mixes),
+`TAB_LIBRARY = 3`, `TAB_SEARCH = 4` (constants at the bottom of
+`MainActivity.kt`, composed in the `when` ~line 3560). Pushed pages are
+`sealed interface AppRoute` in `APP/ui/navigation/AppNavigator.kt`; album /
+artist / playlist pages live on `MainViewModel.detailStack` and are drawn by
+`DetailScreen`.
+
+| Screen (file -> composable) | Data it takes (ViewModel source) | Spotify source |
+|---|---|---|
+| Home – `UI/screens/HomeScreen.kt` -> `HomeScreen` | `state: UiState<List<HomeShelf>>` (`MainViewModel.home`, `loadHome()`, `loadMoreHome()`), `topPicks: List<TopPick>?` (`SH/data/TopPicks.kt`), `currentSong`, `isPlaying`, `listenerName`, mood shelf, recently-played shelf | `GET /me/player/recently-played`, `/me/top/tracks`, `/me/top/artists`, `/me/playlists`, `/me/albums`, `/browse/new-releases` |
+| Explore – `UI/screens/ExploreScreen.kt` -> `ExploreScreen`, `MoodGenrePlaylistsScreen` | `UiState<List<MoodGenreSection>>` (`MainViewModel.explore`, `loadExplore()`), `moodGenreShelves` (`openMoodGenre()`) | `GET /browse/categories` (category playlists are restricted for new apps; fall back to `/search?type=playlist&q=<category>`) |
+| Mixes – `UI/screens/MixesScreen.kt` -> `MixesScreen` | `UiState<List<KeyedMix>>` (`MainViewModel.mixes`, `loadMixes()`) | Spotify-made mixes are not readable by new apps; build from the user's own playlists / top artists, or hide the tab |
+| Library – `UI/screens/LibraryScreen.kt` -> `LibraryScreen`, `LibraryGridPage`; phone parts in `APP/ui/screens/LibraryPhoneParts.kt` | `UiState<LibraryPage>` (`MainViewModel.library`, `loadLibrary()`), `playlists: List<UserPlaylist>` | `GET /me/tracks` (Liked Songs), `/me/playlists`, `/me/albums`, `/me/following?type=artist` |
+| Search – `UI/screens/SearchScreen.kt` -> `SearchScreen` | `query`, `filter: SearchFilter`, `results: UiState<List<SearchResult>>?`, `suggestions`, `typeaheadResults`, `history` (`MainViewModel.onQueryChange()`, `submitSearch()`, `loadMoreSearchResults()`, `SearchHistory`) | `GET /search?type=track,album,artist,playlist` with `offset` paging; no suggestions endpoint (use local history or debounce full search) |
+| Album / playlist / artist – `APP/ui/screens/DetailScreen.kt` -> `DetailScreen` | `page: DetailPage` (`MainViewModel.detailStack`, `openDetail()`, `closeDetail()`), `onToggleLibrary`, `onToggleSubscription` | `GET /albums/{id}`, `/albums/{id}/tracks`; `/playlists/{id}` + its tracks/items; `/artists/{id}`, `/artists/{id}/top-tracks`, `/artists/{id}/albums`; save: `PUT/DELETE /me/albums`, follow: `PUT/DELETE /me/following` |
+| Now playing – `UI/player/NowPlayingScreen.kt` -> `NowPlayingScreen` | `PlayerState` via `rememberPlayerState(controller)`, `likeStatus` (`MainViewModel.likeStatuses`), `lyrics` | App Remote `PlayerState`; like = `PUT/DELETE /me/tracks`; queue = `GET /me/player/queue` |
+| Mini player – `APP/ui/components/MiniPlayer.kt` -> `MiniPlayer` | `player.song`, `isPlaying`, `position` | same as above |
+| History – `APP/ui/screens/HistoryScreen.kt` -> `HistoryScreen` (`AppRoute.History`) | `UiState<List<Song>>` (`MainViewModel.history`, `loadHistory()`) | `GET /me/player/recently-played?limit=50` |
+| Spotify page – `APP/ui/screens/SpotifyLibraryScreen.kt` -> `SpotifyLibraryScreen` (`AppRoute.Spotify`) | `SpotifyLibrary.playlists()` | Becomes redundant once Library is Spotify; remove or repurpose as account page |
+| Replay – `APP/ui/replay/ReplayScreen.kt` -> `ReplayScreen` (+ `replay/year/*`) | local listening stats (`APP/data/stats/ListeningStats.kt`, `ListeningRecorder.kt`) | Local stats keep working if the recorder is fed from App Remote state |
+| Settings – `APP/ui/screens/SettingsSheet.kt` -> `SettingsScreen`, `SettingsChoicePage` | `APP/data/settings/AppSettings.kt` | Keep; hide audio-pipeline / source / download sections |
+| Account – `APP/ui/screens/AccountAndScrobblingScreen.kt` | `MainViewModel.account`, `channels`, scrobbling | `GET /me`; drop channel switching |
+| Sign in – `APP/auth/YtMusicLoginScreen.kt` (WebView Google login, `WebSessionMode`, `CapturedSession`, `AuthStore`), `APP/auth/SpotifyLoginScreen.kt` (WebView cookie login) | `MainViewModel.signedIn`, `onWebSession()` | Replace both with Spotify Auth library (`AuthorizationClient.openLoginActivity` / `AuthorizationRequest`), token kept in `APP/auth/EncryptedPrefs.kt`-style storage |
+| Onboarding – `APP/ui/onboarding/OnboardingScreen.kt` | first-run flags | point sign-in at Spotify |
+| Sources – `APP/ui/screens/SourcesScreen.kt` (`AppRoute.Sources`) | `SourceRegistry` | Not applicable; hide |
+| Equalizer – `APP/ui/screens/EqualizerScreen.kt`, `EqualizerPresetPage` | `EqualizerProcessor` | Not applicable (audio is in the Spotify app); hide |
+| Downloads – `APP/ui/components/DownloadManagerSheet.kt` -> `DownloadManagerPage` | `APP/download/Downloads.kt` | Not applicable; hide |
+| Listen Together – `APP/ui/screens/ListenTogetherScreen.kt`, `ListenTogetherSheets.kt` | `APP/data/listentogether/ListenTogether.kt`, `PartySync.kt` | Out of scope; hide |
+| Discord / Drive backup / Wear OS – `DiscordScreen.kt`, `DriveBackupScreen.kt`, `DriveDevicesScreen.kt`, `WearOsSettings.kt` | | Out of scope; leave or hide |
+| Pickers / menus – `APP/ui/components/PlaylistPickerSheet.kt`, `SongActionsMenu.kt`, `BrowseActionsMenu.kt`, `ReorderPlaylistPage.kt`, `QueuePlaylistPicker.kt` | `MainViewModel.playlists`, `songMenu`, `addToPlaylists()`, `createPlaylist()`, `removeFromPlaylist()`, `reorderPlaylist()` | `POST /me/playlists`, `POST/DELETE/PUT /playlists/{id}/tracks` (or `/items`), `PUT /playlists/{id}` |
+| Widget – `APP/widget/*` | media session | keeps working through the session |
+
+---
+
+## 6. Spotify API constraints to plan around
+
+- New Web API apps (since Nov 2024) cannot use: recommendations, related
+  artists, audio features/analysis, featured playlists, category playlists,
+  30-second previews, and cannot read Spotify-owned algorithmic/editorial
+  playlists. Development-mode apps are limited to allow-listed users, and
+  Spotify has tightened development mode further since; check the current
+  Web API docs before relying on any browse endpoint.
+- App Remote needs the Spotify app installed and (for on-demand play) a
+  Premium account. It exposes the current track, not the full queue.
+- Spotify has no dislike, no "radio from track" endpoint for new apps
+  (autoplay = let the Spotify app continue the context).
+- Scopes likely needed: `user-read-private`, `user-read-email`,
+  `user-library-read`, `user-library-modify`, `playlist-read-private`,
+  `playlist-read-collaborative`, `playlist-modify-private`,
+  `playlist-modify-public`, `user-read-recently-played`, `user-top-read`,
+  `user-follow-read`, `user-follow-modify`, `user-read-playback-state`,
+  `user-modify-playback-state`, `app-remote-control`, `streaming`.
+
+---
+
+## 7. Files that will need to change to swap YouTube Music for Spotify
+
+### New files
+
+- `SH/data/spotify/SpotifyApi.kt` – Web API client (OkHttp from `SH/data/Http.kt`, kotlinx.serialization), paging helpers.
+- `SH/data/spotify/SpotifyRepository.kt` – same shape as `YtMusicRepository` (`home()`, `library()`, `searchPage()`, `browseSongs()`, `artistPage()`, `history()`, `rate()`, playlist edits ...) returning the existing models.
+- `SH/data/spotify/SpotifyMappers.kt` – Web API JSON -> `Song`, `ShelfItem`, `BrowseItem`, `DetailPage`, `ArtistPage`, `UserPlaylist`, `LibraryPage`.
+- `APP/auth/SpotifyAuth.kt` – Auth library login (`AuthorizationClient`), token storage and refresh.
+- `APP/playback/SpotifyRemotePlayer.kt` – `SimpleBasePlayer` over App Remote (section 4.4).
+- `app/libs/spotify-app-remote-release-*.aar` (the official App Remote SDK AAR, downloaded from Spotify's android-sdk GitHub releases).
+
+### Build / config
+
+- `app/build.gradle.kts` – `buildConfigField`s for `SPOTIFY_CLIENT_ID` / `SPOTIFY_REDIRECT_URI` from `localProps`; `manifestPlaceholders` for `redirectSchemeName` / `redirectHostName` (Auth library requires them); `implementation("com.spotify.android:auth:<ver>")`, `implementation(files("libs/spotify-app-remote-release-*.aar"))`, `com.google.code.gson:gson` (App Remote needs it). Optionally drop InnerTubeX / NewPipe / onnxruntime later to shrink the APK.
+- `app/src/main/AndroidManifest.xml` – `<queries><package android:name="com.spotify.music"/></queries>`, redirect intent filter if not merged from the Auth AAR.
+- `.github/workflows/spotify-port.yml` – already writes `SPOTIFY_CLIENT_ID` / `SPOTIFY_REDIRECT_URI` to `local.properties`.
+
+### Data layer
+
+- `SH/data/YtMusicRepository.kt` – stop being the default; callers switch to `SpotifyRepository` (or put both behind one interface).
+- `SH/data/spotify/SpotifyLibrary.kt`, `SpotifyImporter.kt` – replace the pathfinder/cookie internals with the Web API, remove YouTube matching.
+- `SHC/data/model/Models.kt` – `SearchFilter` params, `UserPlaylist.browseId` (`VL` prefix), `artworkAt()` for `i.scdn.co`, `LikeStatus` (no dislike), comments that say "videoId".
+- `SHC/data/model/SpotifyMatch.kt` – pending/missing prefixes no longer needed.
+- `SH/data/TopPicks.kt` – built from `mixedForYou`, `watchQueue`, `recentHistory`, `artistLanding`; rebuild from `/me/top/*` or hide.
+- `SH/data/SongInfoRepository.kt`, `SH/data/model/ArtistCredits.kt`, `SH/data/lyrics/YouTubeLyrics.kt` – Innertube users.
+
+### App wiring
+
+- `APP/ui/MainViewModel.kt` – every `load*()` / `open*()` / like / playlist function (64 repository calls), `browseTypeOf()`, `openDetail()`, `openSpotifyPage()`, `signedIn`, `account`, `onWebSession()`, `signOut()`, channel switching.
+- `APP/MainActivity.kt` – tab content (~3560-3900), `playFrom` / `playRadio` / `addToQueue` / `playNext`, version-switch code (`cachedAudioVersion`, `resolveAudio`, `resolveVideo`, `trackLinks`, `versionTimeMap`), `NowPlayingScreen(...)` call (~2643), sign-in flow (`webSession`, `YtMusicLoginScreen`), `AppRoute.Spotify` page.
+- `APP/BitChordApplication.kt` – `SpotifyLibrary.auth`, `Innertube.appLanguage`, InnerTubeX / source registry init.
+- `APP/auth/AuthStore.kt`, `SignedIn.kt`, `WebSession.kt`, `YtMusicLoginScreen.kt`, `SpotifyLoginScreen.kt`, `AccountSessions.kt`, `AccountTransition*.kt`.
+- `APP/ui/AndroidAppUiHost.kt` (`artistLanding`).
+- `APP/ui/screens/SpotifyLibraryScreen.kt`, `SpotifyCanvasAuthScreen.kt`, `AccountAndScrobblingScreen.kt`, `SettingsSheet.kt` (hide YouTube / source / audio sections), `ui/onboarding/OnboardingScreen.kt`.
+- `APP/ui/components/SongActionsMenu.kt`, `PlaylistPickerSheet.kt`, `BrowseActionsMenu.kt`, `SpotifyImportAlert.kt`.
+- `APP/ui/navigation/AppNavigator.kt` – drop or repurpose routes (`Spotify`, `Sources`, `Equalizer`, `Downloads`, `ListenTogether`, `WearOs`).
+
+### Playback
+
+- `APP/playback/PlaybackService.kt` – swap the ExoPlayer delegate for `SpotifyRemotePlayer`; remove `ResolvingDataSource`, crossfade, audio processors, quality upgrade, cast; rework `MediaLibraryCallback` (custom commands, Android Auto tree) on top of `SpotifyRepository`.
+- `APP/playback/PlayerConnection.kt` – `Song.toMediaItem()` (drop `bitchord://watch` URI building and `SourceRegistry`/`Downloads` lookups), `playSongs()`, `playBoundedContext()`, `upgradeQuality()`, `swapToVersion()`.
+- `APP/playback/Autoplay.kt` (`radio`, `search`), `DirectSourceGate.kt`, `QualityUpgrade.kt`, `StreamChoice.kt`, `AudioCache.kt`, `CrossfadeController.kt`, `smart/TrackAnalyzer.kt`, `MusicLink.kt`, `PlayerDeepLink.kt` (open.spotify.com links instead of YouTube).
+- `APP/data/innertube/PlaybackTracker.kt` – YouTube watch-time pings; remove.
+- `APP/data/stats/ListeningRecorder.kt`, `ArtistFacts.kt` – `trackLinks` / `search` calls.
+- `APP/download/*`, `APP/data/sources/*` – not applicable with App Remote; disconnect from the UI (leave code or delete).
+- `APP/ui/player/AndroidPlayerHost.kt` – music video off, outputs/cast off, canvas via `SpotifyCanvas` if wanted.
+- `APP/ui/player/LyricsShareVideo.kt` (`YtMusicRepository.search`).
+
+### Must stay untouched (the point of the port)
+
+`sharedUi/**` screens and player (`HomeScreen`, `ExploreScreen`, `MixesScreen`,
+`LibraryScreen`, `SearchScreen`, `NowPlayingScreen` and all of `ui/player`),
+`UI/theme/*`, `APP/ui/components/floatingtabbar/*`, `MiniPlayer.kt`,
+`DetailScreen.kt` layout, `AppNavigator` mechanics. Change them only to hide
+controls that have no Spotify equivalent (e.g. music-video toggle, dislike).
