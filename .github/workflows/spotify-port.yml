@@ -26,7 +26,8 @@ jobs:
       NDK_VERSION: 27.0.12077973
       CMAKE_VERSION: 3.22.1
       BUILD_TOOLS_VERSION: 35.0.0
-      COMPILE_SDK: 37
+      # compileSdk 37 in app/build.gradle.kts; the SDK package is named android-37.0.
+      COMPILE_SDK_PLATFORM: android-37.0
 
     steps:
       - name: Checkout repository
@@ -50,7 +51,7 @@ jobs:
           echo "Using sdkmanager: $SDKMANAGER"
           yes | "$SDKMANAGER" --licenses > /dev/null || true
           for pkg in \
-            "platforms;android-${COMPILE_SDK}" \
+            "platforms;${COMPILE_SDK_PLATFORM}" \
             "build-tools;${BUILD_TOOLS_VERSION}" \
             "ndk;${NDK_VERSION}" \
             "cmake;${CMAKE_VERSION}"; do
@@ -118,6 +119,9 @@ jobs:
           if [ -n "$AAPT2" ] && [ -n "$UNIVERSAL" ]; then
             PKG="$("$AAPT2" dump packagename "$UNIVERSAL" 2>/dev/null || true)"
           fi
+          echo "applicationId=${PKG:-$APPLICATION_ID}"
+          echo "signing SHA-1=${SHA1:-unavailable}"
+          echo "fixed keystore present=${KEYSTORE_PRESENT:-unknown}"
           {
             echo "## BitChord Spotify port: dev debug build"
             echo
