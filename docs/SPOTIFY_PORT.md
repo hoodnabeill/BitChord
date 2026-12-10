@@ -529,6 +529,14 @@ decoding at once for a crossfade needs either the outgoing track fully
 buffered before the incoming one opens, or a second librespot `Player` on the
 same session feeding a second buffer.
 
+Concretely, the risk phase D must close: with crossfade armed, the active
+ExoPlayer may already be preloading the next Spotify track gaplessly when the
+standby ExoPlayer opens that same track for the fade. The standby's
+`LibrespotPcm.begin()` then takes over the only reader, and the active
+player's preload is cut off. Phase D needs either a second librespot `Player`
+plus a second `LibrespotPcm` buffer (one per ExoPlayer), or to stop the active
+player from preloading Spotify tracks while crossfade/Automix is on.
+
 ## 10. What is switched off (in place)
 
 - **`APP/PortFeatures.kt`** – one object of `false` flags: `downloads`,

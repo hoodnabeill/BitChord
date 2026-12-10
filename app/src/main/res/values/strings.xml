@@ -1309,7 +1309,7 @@
     <string name="spotify_import_language_preference" translatable="false">Language preference</string>
     <string name="spotify_import_language_hint" translatable="false">e.g. Punjabi, Marathi, Korean…</string>
     <string name="spotify_library_subtitle">Your Spotify playlists</string>
-    <string name="spotify_account_subtitle">Sign in to use your Spotify library. The Spotify app plays the music.</string>
+    <string name="spotify_account_subtitle">Sign in to use your Spotify library. Playback needs Spotify Premium.</string>
     <string name="spotify_signed_in_as">Signed in as</string>
     <string name="spotify_not_configured">This build has no Spotify Client ID, so sign-in is unavailable.</string>
     <!-- Spotify sign-in and the Client ID setup (SpotifyAccountScreen); wording after Square's onboarding. -->

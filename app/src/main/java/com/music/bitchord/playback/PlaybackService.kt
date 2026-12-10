@@ -5239,13 +5239,8 @@ class PlaybackService : MediaLibraryService() {
     }
 
     /**
-     * Why [error] means "never", or null if it only means "not just now".
-     *
-     * Unwrapped by hand because the classification is the resolver's and the
-     * exception has been through Media3's loader by the time it arrives:
-     * `ExoPlaybackException` wrapping `Loader.UnexpectedLoaderException` wrapping
-     * what the resolver actually threw. A shallow `is` check sees only the
-     * outermost of those three.
+     * True when [error] (at any depth of Media3's wrapping) is librespot
+     * refusing this account, such as a Free account or a signed-out session.
      */
     private fun spotifyAccountProblem(error: Throwable?): Boolean {
         var cause = error
@@ -5257,6 +5252,15 @@ class PlaybackService : MediaLibraryService() {
         return false
     }
 
+    /**
+     * Why [error] means "never", or null if it only means "not just now".
+     *
+     * Unwrapped by hand because the classification is the resolver's and the
+     * exception has been through Media3's loader by the time it arrives:
+     * `ExoPlaybackException` wrapping `Loader.UnexpectedLoaderException` wrapping
+     * what the resolver actually threw. A shallow `is` check sees only the
+     * outermost of those three.
+     */
     private fun permanentReason(error: Throwable?): String? {
         var cause = error
         var depth = 0
