@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
+import android.net.Uri
 import com.music.bitchord.BuildConfig
 import com.music.bitchord.data.Http
 import com.music.bitchord.data.DebugLog as Log
@@ -26,6 +27,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.contentOrNull
@@ -149,9 +151,15 @@ object SpotifyAuth {
     }
 
     /**
-     * The intent that starts Spotify's login: the Spotify app's own consent
-     * screen when it is installed, a Custom Tab otherwise. A fresh PKCE pair
-     * and state are made for every attempt.
+     * The intent that starts Spotify's login, in the browser: Spotify's own
+     * accounts page, which sends the browser back to the redirect URI when
+     * done; [SpotifyRedirectActivity] catches that and calls
+     * [completeRedirect]. The Spotify app's single sign-on (what the Auth
+     * library's login activity tries first) is skipped on purpose: it answered
+     * AUTHENTICATION_SERVICE_UNAVAILABLE / _UNKNOWN_ERROR for this app, and the
+     * browser page shows Spotify's real error instead. A fresh PKCE pair and
+     * state are made for every attempt; the request URI still comes from the
+     * Auth library, so client ID, scopes and PKCE are built exactly as before.
      */
     fun loginIntent(activity: Activity): Intent {
         val pkce = PKCEInformationFactory.create()
@@ -171,8 +179,48 @@ object SpotifyAuth {
             .setState(state)
             .setPkceInformation(pkce)
             .build()
-        _status.value = Status.Working
-        return AuthorizationClient.createLoginActivityIntent(activity, request)
+        if (_status.value is Status.Failed) _status.value = Status.Idle
+        return Intent(Intent.ACTION_VIEW, request.toUri())
+            .addCategory(Intent.CATEGORY_BROWSABLE)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+
+    /**
+     * The browser came back to the redirect URI ([uri] carries `code` and
+     * `state`, or `error`): checks the state, trades the code for tokens with
+     * the PKCE verifier saved by [loginIntent], then reads the profile.
+     */
+    fun completeRedirect(uri: Uri) {
+        scope.launch {
+            // A cold start through the redirect: let init() open the store
+            // that holds the pending verifier first.
+            withTimeoutOrNull(5_000) { while (prefs == null) delay(50) }
+            val error = uri.getQueryParameter("error")
+            val code = uri.getQueryParameter("code")
+            val verifier = pendingVerifier ?: prefs?.getString(KEY_PENDING_VERIFIER, null)
+            val expectedState = pendingState ?: prefs?.getString(KEY_PENDING_STATE, null)
+            clearPending()
+            when {
+                // Pressed Cancel on Spotify's page: nothing to report.
+                error == "access_denied" -> _status.value = Status.Idle
+                error != null -> _status.value = Status.Failed("Spotify sign-in failed: $error")
+                code.isNullOrBlank() || verifier == null ->
+                    _status.value = Status.Failed("Spotify sign-in didn't return a code. Try again.")
+                expectedState != null && uri.getQueryParameter("state") != expectedState ->
+                    _status.value = Status.Failed("Spotify sign-in answered a different request. Try again.")
+                else -> {
+                    _status.value = Status.Working
+                    try {
+                        exchangeCode(code, verifier)
+                        loadProfile()
+                        _status.value = Status.Idle
+                    } catch (e: Exception) {
+                        Log.w(TAG, "code exchange failed", e)
+                        _status.value = Status.Failed(e.message ?: "Couldn't finish signing in to Spotify.")
+                    }
+                }
+            }
+        }
     }
 
     /** Handles what the login activity returned: trades the code for tokens, then reads the profile. */

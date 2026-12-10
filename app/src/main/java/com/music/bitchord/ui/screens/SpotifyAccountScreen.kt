@@ -120,7 +120,9 @@ fun SpotifyAccountScreen(
                         enabled = SpotifyAuth.isConfigured && status != SpotifyAuth.Status.Working,
                         onClick = {
                             context.findActivity()?.let { activity ->
-                                login.launch(SpotifyAuth.loginIntent(activity))
+                                // Opens Spotify's page in the browser; the redirect
+                                // comes back through SpotifyRedirectActivity.
+                                activity.startActivity(SpotifyAuth.loginIntent(activity))
                             }
                         },
                     ) {
