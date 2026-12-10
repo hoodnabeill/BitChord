@@ -420,3 +420,28 @@ artist / playlist pages live on `MainViewModel.detailStack` and are drawn by
 `UI/theme/*`, `APP/ui/components/floatingtabbar/*`, `MiniPlayer.kt`,
 `DetailScreen.kt` layout, `AppNavigator` mechanics. Change them only to hide
 controls that have no Spotify equivalent (e.g. music-video toggle, dislike).
+
+---
+
+## 8. The seam between UI and data (in place)
+
+- **`SH/data/catalog/MusicSource.kt`** – `interface MusicSource` (home,
+  search, library, history, user playlists, album/playlist pages, artist
+  page) plus `typealias SearchPage` / `SongPage` and `object MusicSources`
+  (`current`, defaults to `YtMusicRepository`). `YtMusicRepository`
+  implements it. `MainViewModel` reads every one of those calls through
+  `musicSource` (= `MusicSources.current`); YouTube-only calls (playlist
+  edits, likes, moods, mixes, account, version switching) still go to
+  `YtMusicRepository` directly. A Spotify implementation is installed by
+  setting `MusicSources.current`.
+- **`APP/playback/PlaybackController.kt`** – `interface PlaybackController`
+  (`state: StateFlow<PlayerState>`, live `isPlaying` / `durationMs` /
+  `repeatMode`, `play`, `pause`, `skipToNext`, `skipToPrevious`, `seekTo`,
+  `playQueue`, `moveQueueItem`, `toggleShuffle`, `setRepeatMode`).
+  `MediaControllerPlayback` in `PlayerConnection.kt` implements it over the
+  Media3 `MediaController` (the old `rememberPlayerState` logic moved into
+  it). `MainActivity` gets it from `rememberPlaybackController(controller)`
+  and reads `rememberPlayerState(playbackController)`; the now-playing
+  screen, mini player and glass nav bar transport go through it. Media3-only
+  commands (bounded context, radio, undo, version swap, autoplay) still use
+  the `MediaController`.

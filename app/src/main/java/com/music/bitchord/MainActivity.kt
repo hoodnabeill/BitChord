@@ -236,7 +236,6 @@ import com.music.bitchord.playback.toMediaItem
 import com.music.bitchord.playback.toSong
 import com.music.bitchord.playback.toDirectYouTubeMediaItem
 import com.music.bitchord.playback.toggleAutoplay
-import com.music.bitchord.playback.toggleShuffle
 import com.music.bitchord.playback.upgradeQuality
 import com.music.bitchord.playback.revertToOriginal
 import com.music.bitchord.playback.swapToVersion
@@ -263,7 +262,9 @@ import com.music.bitchord.ui.components.HeldContextMenu
 import com.music.bitchord.ui.components.HeldItem
 import androidx.media3.session.MediaController
 import com.music.bitchord.playback.QualityUpgrade
+import com.music.bitchord.playback.PlaybackController
 import com.music.bitchord.playback.rememberMediaController
+import com.music.bitchord.playback.rememberPlaybackController
 import com.music.bitchord.playback.rememberPlayerState
 import com.music.bitchord.playback.setQueueDragActive
 import com.music.bitchord.ui.MainViewModel
@@ -1126,7 +1127,9 @@ private fun BitChordApp(
         }
     }
     val controller = rememberMediaController()
-    val player = rememberPlayerState(controller)
+    // The transport the screens drive; see [PlaybackController].
+    val playbackController: PlaybackController = rememberPlaybackController(controller)
+    val player = rememberPlayerState(playbackController)
     val queueUndo by QueueScreenUndo.notice.collectAsStateWithLifecycle()
     // A music video's picture follows this controller's clock — see [MusicVideoEngine].
     DisposableEffect(controller) {
@@ -1194,14 +1197,15 @@ private fun BitChordApp(
      * of starting a second of audio that [PartySync] then has to stop.
      */
     val togglePlayPause: () -> Unit = {
-        controller?.let { c ->
+        if (playbackController.isConnected) {
             val party = ListenTogether.state.value
-            if (party.controlsLocked && !party.playback.isPlaying && !c.isPlaying) {
+            val playingNow = playbackController.isPlaying
+            if (party.controlsLocked && !party.playback.isPlaying && !playingNow) {
                 showHostOnlyNotice()
-            } else if (c.isPlaying) {
-                c.pause()
+            } else if (playingNow) {
+                playbackController.pause()
             } else {
-                c.play()
+                playbackController.play()
             }
         }
     }
@@ -1612,7 +1616,7 @@ private fun BitChordApp(
                     source = source,
                     upcomingPartyTracks = upcomingPartyTracks,
                 )
-                c.playSongs(timeline, 0)
+                playbackController.playQueue(timeline, 0)
             } else {
                 // A Cast session still owns the full queue on the phone so the
                 // receiver can follow its existing queue semantics. The bounded
@@ -1633,7 +1637,7 @@ private fun BitChordApp(
                         selectedIndex = index,
                         contextSource = source,
                     )
-                    c.playSongs(result.timeline, result.startIndex)
+                    playbackController.playQueue(result.timeline, result.startIndex)
                 }
             }
             // Start playback in the mini-player; the user opens the full view by tapping it.
@@ -1694,7 +1698,7 @@ private fun BitChordApp(
                 tappedSong = song,
                 source = source,
             )
-            c.playSongs(oneOffQueue, 0)
+            playbackController.playQueue(oneOffQueue, 0)
             // Start radio in the mini-player; the user opens the full view by tapping it.
         }
     }
@@ -2570,7 +2574,7 @@ private fun BitChordApp(
     }
     // The story has its own soundtrack: whatever was playing stops for it, and
     // stays stopped after, rather than coming back in under the last card.
-    LaunchedEffect(yearStoryOpen) { if (yearStoryOpen) controller?.pause() }
+    LaunchedEffect(yearStoryOpen) { if (yearStoryOpen) playbackController.pause() }
     val replayCards = remember(replay.summary) {
         replay.summary?.takeUnless { it.isEmpty }?.cards(context).orEmpty()
     }
@@ -2659,8 +2663,8 @@ private fun BitChordApp(
             onPlayPause = {
                 togglePlayPause()
             },
-            onNext = { controller?.seekToNextMediaItem() },
-            onPrevious = { controller?.seekToPrevious() },
+            onNext = { playbackController.skipToNext() },
+            onPrevious = { playbackController.skipToPrevious() },
             previousRestarts = {
                 controller?.let {
                     it.currentPosition > it.maxSeekToPreviousPosition || !it.hasPreviousMediaItem()
@@ -2669,16 +2673,16 @@ private fun BitChordApp(
             currentPlaybackSong = { controller?.currentMediaItem?.toSong() },
             onBlockedControl = showHostOnlyNotice,
             onSeekFraction = { fraction ->
-                controller?.let { player ->
+                if (playbackController.isConnected) {
                     // Read at the moment of the seek, not from the
                     // polled snapshot the screen draws with: a track
                     // change updates the current item before it updates
                     // the duration, so a fraction dropped seconds after
                     // a transition would otherwise be scaled by the
                     // previous song's length.
-                    val duration = player.duration
+                    val duration = playbackController.durationMs
                     if (duration > 0) {
-                        player.seekTo(
+                        playbackController.seekTo(
                             (fraction * duration).toLong()
                                 .coerceIn(0L, (duration - SEEK_END_GUARD_MS).coerceAtLeast(0L)),
                         )
@@ -2686,7 +2690,7 @@ private fun BitChordApp(
                 }
             },
             onSeek = { target ->
-                controller?.let { player ->
+                if (playbackController.isConnected) {
                     // Clamped here rather than at each caller because
                     // not every caller can clamp. The scrubber's target
                     // is a fraction of the duration and cannot overrun,
@@ -2699,8 +2703,8 @@ private fun BitChordApp(
                     // final millisecond, which ends the track and starts
                     // the next one: tapping the last line of a song
                     // skipped it.
-                    val duration = player.duration
-                    player.seekTo(
+                    val duration = playbackController.durationMs
+                    playbackController.seekTo(
                         if (duration > 0) {
                             target.coerceIn(0L, (duration - SEEK_END_GUARD_MS).coerceAtLeast(0L))
                         } else {
@@ -2722,10 +2726,10 @@ private fun BitChordApp(
             // The service owns both the queue and the Shuffle state. Keeping
             // the toggle on that side prevents the UI from changing the icon
             // before its asynchronous reorder command has actually landed.
-            onToggleShuffle = { controller?.toggleShuffle() },
+            onToggleShuffle = { playbackController.toggleShuffle() },
             onCycleRepeat = {
-                controller?.let {
-                    val next = when (it.repeatMode) {
+                if (playbackController.isConnected) {
+                    val next = when (playbackController.repeatMode) {
                         Player.REPEAT_MODE_OFF -> Player.REPEAT_MODE_ALL
                         Player.REPEAT_MODE_ALL -> Player.REPEAT_MODE_ONE
                         else -> Player.REPEAT_MODE_OFF
@@ -2737,7 +2741,7 @@ private fun BitChordApp(
                     // the queue for the duration of repeat-all — and, unlike
                     // this screen, is still around to put them back when the
                     // loop ends.
-                    it.repeatMode = next
+                    playbackController.setRepeatMode(next)
                 }
             },
             onToggleAutoplay = {
@@ -2794,7 +2798,7 @@ private fun BitChordApp(
                     },
                 )
             },
-            onMoveInQueue = { from, to -> controller?.moveMediaItem(from, to) },
+            onMoveInQueue = { from, to -> playbackController.moveQueueItem(from, to) },
             onQueueDragActiveChange = { active -> controller?.setQueueDragActive(active) },
             onQueueSongMenu = { _, queueSong ->
                 menuFromQueue = true
@@ -4410,8 +4414,8 @@ private fun BitChordApp(
                         onPlayPause = {
                             togglePlayPause()
                         },
-                        onNext = { controller?.seekToNextMediaItem() },
-                        onPrevious = { controller?.seekToPrevious() },
+                        onNext = { playbackController.skipToNext() },
+                        onPrevious = { playbackController.skipToPrevious() },
                         onExpand = if (reducePlayerMotion) {
                             { showNowPlaying = true }
                         } else {
@@ -4450,8 +4454,8 @@ private fun BitChordApp(
                             onPlayPause = {
                                 togglePlayPause()
                             },
-                            onNext = { controller?.seekToNextMediaItem() },
-                            onPrevious = { controller?.seekToPrevious() },
+                            onNext = { playbackController.skipToNext() },
+                            onPrevious = { playbackController.skipToPrevious() },
                             onExpand = if (reducePlayerMotion) {
                                 { showNowPlaying = true }
                             } else {
@@ -4720,7 +4724,7 @@ private fun BitChordApp(
                             currentVideoId = player.song?.videoId,
                         )
                     ) {
-                        controller?.seekToNextMediaItem()
+                        playbackController.skipToNext()
                     }
                 },
                 onAddToPlaylist = {

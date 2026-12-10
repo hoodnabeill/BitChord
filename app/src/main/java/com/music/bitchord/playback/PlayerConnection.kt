@@ -8,6 +8,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -41,6 +42,9 @@ import com.music.bitchord.download.Downloads
 import com.music.bitchord.ui.rememberIsForeground
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.guava.await
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -412,74 +416,73 @@ private suspend fun MediaController.acknowledgedQueueEdit(action: String, args: 
         false
     }
 
-/** Mirrors the controller into Compose state, polling position while playing. */
-@Composable
-fun rememberPlayerState(controller: MediaController?): PlayerState {
-    val position = remember { PlaybackPosition() }
-    var state by remember { mutableStateOf(PlayerState(position = position)) }
-    val queueRefreshRevision = queueSnapshotRefreshRevision.longValue
+/**
+ * [PlaybackController] over the Media3 [MediaController] bound to
+ * [PlaybackService]. Mirrors the controller into [state] and forwards the
+ * transport commands to it.
+ *
+ * One instance lives for the whole composition (see
+ * [rememberPlaybackController]) so [PlayerState.position] keeps its identity
+ * across reconnects; [attach] points it at the controller of the moment.
+ */
+class MediaControllerPlayback internal constructor() : PlaybackController {
 
-    DisposableEffect(controller, queueRefreshRevision) {
-        val player = controller ?: return@DisposableEffect onDispose {}
+    private val position = PlaybackPosition()
+    private val _state = MutableStateFlow(PlayerState(position = position))
+    override val state: StateFlow<PlayerState> = _state.asStateFlow()
 
-        // A MediaController reads each item across the session boundary. Keep
-        // the converted queue until its timeline actually changes; playback,
-        // buffering, repeat and metadata events do not require another O(n)
-        // walk over a large playlist.
-        var queueSnapshot = emptyList<Song>()
+    /** The connected controller, or null before it connects and after it is released. */
+    var controller: MediaController? = null
+        private set
+    private var listener: Player.Listener? = null
 
-        // Set when the timeline change was the *contents* changing, which is the
-        // only kind this has to convert again.
-        //
-        // `EVENT_TIMELINE_CHANGED` on its own is not that question. It also
-        // fires for `TIMELINE_CHANGE_REASON_SOURCE_UPDATE`, which every track
-        // raises as its source is prepared and reports its real duration — the
-        // running order is identical, only the window it describes has filled
-        // in. Rebuilding on those meant a thousand-track queue converted a
-        // thousand songs out of the session for every track it loaded, on the
-        // main thread, for as long as the queue kept playing.
-        var queueChanged = false
-        var authoritativeQueueChange = false
+    // A MediaController reads each item across the session boundary. Keep
+    // the converted queue until its timeline actually changes; playback,
+    // buffering, repeat and metadata events do not require another O(n)
+    // walk over a large playlist.
+    private var queueSnapshot = emptyList<Song>()
 
-        fun sync(
-            error: String? = null,
-            rebuildQueue: Boolean = false,
-            refreshCurrentQueueItem: Boolean = false,
-        ) {
-            val item = player.currentMediaItem
-            if (rebuildQueue) {
-                queueSnapshot = (0 until player.mediaItemCount)
-                    .map { player.getMediaItemAt(it).toSong() }
-                    .map { song ->
-                        val override = song.queueEntryId?.let { queueTierOverrides[song.videoId to it] }
-                        if (override == null) song else song.copy(queueTier = override)
-                    }
-            } else if (refreshCurrentQueueItem && item != null) {
-                val index = player.currentMediaItemIndex
-                if (index in queueSnapshot.indices) {
-                    queueSnapshot = queueSnapshot.toMutableList().also { it[index] = item.toSong() }
-                }
-            }
-            // Synced here too, so seeking while paused or buffering still moves
-            // the scrubber (the poll loop only runs on play).
-            val playing = player.isPlaying
-            position.report(player.currentPosition.coerceAtLeast(0L), isPlaying = playing)
-            state = state.copy(
-                song = item?.toSong(),
-                isPlaying = playing,
-                durationMs = player.duration.coerceAtLeast(0L),
-                error = error,
-                isLoading = player.playbackState == Player.STATE_BUFFERING,
-                repeatMode = player.repeatMode,
-                queue = queueSnapshot,
-                queueIndex = player.currentMediaItemIndex,
-                hasPrevious = player.hasPreviousMediaItem(),
-                hasNext = player.hasNextMediaItem(),
-                isQualityUpgraded = item?.mediaMetadata?.extras
-                    ?.getBoolean(EXTRA_QUALITY_UPGRADED) == true,
-            )
-        }
+    // Set when the timeline change was the *contents* changing, which is the
+    // only kind this has to convert again.
+    //
+    // `EVENT_TIMELINE_CHANGED` on its own is not that question. It also
+    // fires for `TIMELINE_CHANGE_REASON_SOURCE_UPDATE`, which every track
+    // raises as its source is prepared and reports its real duration — the
+    // running order is identical, only the window it describes has filled
+    // in. Rebuilding on those meant a thousand-track queue converted a
+    // thousand songs out of the session for every track it loaded, on the
+    // main thread, for as long as the queue kept playing.
+    private var queueChanged = false
+    private var authoritativeQueueChange = false
 
+    override val isConnected: Boolean get() = controller != null
+    override val isPlaying: Boolean get() = controller?.isPlaying == true
+    override val durationMs: Long get() = controller?.duration?.coerceAtLeast(0L) ?: 0L
+    override val repeatMode: Int get() = controller?.repeatMode ?: Player.REPEAT_MODE_OFF
+
+    override fun play() { controller?.play() }
+    override fun pause() { controller?.pause() }
+    override fun skipToNext() { controller?.seekToNextMediaItem() }
+    override fun skipToPrevious() { controller?.seekToPrevious() }
+    override fun seekTo(positionMs: Long) { controller?.seekTo(positionMs) }
+    override suspend fun playQueue(songs: List<Song>, startIndex: Int) {
+        controller?.playSongs(songs, startIndex)
+    }
+    override fun moveQueueItem(from: Int, to: Int) { controller?.moveMediaItem(from, to) }
+    override fun toggleShuffle() { controller?.toggleShuffle() }
+    override fun setRepeatMode(mode: Int) { controller?.repeatMode = mode }
+
+    /**
+     * Starts mirroring [player] into [state], with a freshly converted queue.
+     * A null [player] leaves [state] as it was.
+     */
+    internal fun attach(player: MediaController?) {
+        detach()
+        controller = player
+        queueSnapshot = emptyList()
+        queueChanged = false
+        authoritativeQueueChange = false
+        if (player == null) return
         val listener = object : Player.Listener {
             override fun onTimelineChanged(timeline: Timeline, reason: Int) {
                 // The count guard is belt and braces: a playlist change is the
@@ -528,37 +531,114 @@ fun rememberPlayerState(controller: MediaController?): PlayerState {
                 authoritativeQueueChange = false
                 val rebuildQueue = queueChanged.also { queueChanged = false }
                 sync(
-                    error = state.error,
+                    player,
+                    error = _state.value.error,
                     rebuildQueue = rebuildQueue,
                     refreshCurrentQueueItem = events.contains(Player.EVENT_MEDIA_METADATA_CHANGED),
                 )
             }
             override fun onPlayerErrorChanged(error: androidx.media3.common.PlaybackException?) {
-                sync(error?.let { "Playback failed: ${it.errorCodeName}" })
+                sync(player, error?.let { "Playback failed: ${it.errorCodeName}" })
             }
         }
+        this.listener = listener
         player.addListener(listener)
-        sync(rebuildQueue = true)
-        onDispose { player.removeListener(listener) }
+        sync(player, rebuildQueue = true)
+    }
+
+    /** Stops listening to the controller and lets go of it; [state] keeps its last value. */
+    internal fun detach() {
+        val player = controller ?: return
+        listener?.let { player.removeListener(it) }
+        listener = null
+        controller = null
+    }
+
+    /** Re-reads the playhead and duration; polled while playing on screen. */
+    internal fun pollPosition() {
+        val player = controller ?: return
+        position.report(player.currentPosition.coerceAtLeast(0L), isPlaying = player.isPlaying)
+        val duration = player.duration.coerceAtLeast(0L)
+        if (duration != _state.value.durationMs) _state.value = _state.value.copy(durationMs = duration)
+    }
+
+    private fun sync(
+        player: MediaController,
+        error: String? = null,
+        rebuildQueue: Boolean = false,
+        refreshCurrentQueueItem: Boolean = false,
+    ) {
+        val item = player.currentMediaItem
+        if (rebuildQueue) {
+            queueSnapshot = (0 until player.mediaItemCount)
+                .map { player.getMediaItemAt(it).toSong() }
+                .map { song ->
+                    val override = song.queueEntryId?.let { queueTierOverrides[song.videoId to it] }
+                    if (override == null) song else song.copy(queueTier = override)
+                }
+        } else if (refreshCurrentQueueItem && item != null) {
+            val index = player.currentMediaItemIndex
+            if (index in queueSnapshot.indices) {
+                queueSnapshot = queueSnapshot.toMutableList().also { it[index] = item.toSong() }
+            }
+        }
+        // Synced here too, so seeking while paused or buffering still moves
+        // the scrubber (the poll loop only runs on play).
+        val playing = player.isPlaying
+        position.report(player.currentPosition.coerceAtLeast(0L), isPlaying = playing)
+        _state.value = _state.value.copy(
+            song = item?.toSong(),
+            isPlaying = playing,
+            durationMs = player.duration.coerceAtLeast(0L),
+            error = error,
+            isLoading = player.playbackState == Player.STATE_BUFFERING,
+            repeatMode = player.repeatMode,
+            queue = queueSnapshot,
+            queueIndex = player.currentMediaItemIndex,
+            hasPrevious = player.hasPreviousMediaItem(),
+            hasNext = player.hasNextMediaItem(),
+            isQualityUpgraded = item?.mediaMetadata?.extras
+                ?.getBoolean(EXTRA_QUALITY_UPGRADED) == true,
+        )
+    }
+}
+
+/**
+ * The [PlaybackController] for this composition, mirroring [controller] while
+ * it is connected and polling the playhead while playing on screen.
+ */
+@Composable
+fun rememberPlaybackController(controller: MediaController?): MediaControllerPlayback {
+    val playback = remember { MediaControllerPlayback() }
+    val queueRefreshRevision = queueSnapshotRefreshRevision.longValue
+
+    DisposableEffect(controller, queueRefreshRevision) {
+        playback.attach(controller)
+        onDispose { playback.detach() }
     }
 
     // Only while the app is on screen. The poll exists to move a scrubber, and
     // a scrubber behind a locked screen is not being read — but the loop is a
     // plain `delay`, so without this it went on making two binder round-trips a
     // second to the media session for the whole time the phone was in a pocket.
-    // Nothing is lost by stopping: `sync` above runs on the controller's own
-    // events, and the first thing that happens on the way back is a fresh read.
+    // Nothing is lost by stopping: the listener in [MediaControllerPlayback.attach]
+    // runs on the controller's own events, and the first thing that happens on
+    // the way back is a fresh read.
+    val isPlaying = playback.state.collectAsState().value.isPlaying
     val foreground = rememberIsForeground()
-    LaunchedEffect(controller, state.isPlaying, foreground) {
-        while (controller != null && state.isPlaying && foreground) {
-            position.report(controller.currentPosition.coerceAtLeast(0L), isPlaying = controller.isPlaying)
-            val duration = controller.duration.coerceAtLeast(0L)
-            if (duration != state.durationMs) state = state.copy(durationMs = duration)
+    LaunchedEffect(controller, isPlaying, foreground) {
+        while (controller != null && playback.state.value.isPlaying && foreground) {
+            playback.pollPosition()
             delay(500)
         }
     }
-    return state
+    return playback
 }
+
+/** What [playback] is playing, as Compose state. */
+@Composable
+fun rememberPlayerState(playback: PlaybackController): PlayerState =
+    playback.state.collectAsState().value
 
 /**
  * The inverse of [toMediaItem], as far as a MediaItem can carry a [Song].
