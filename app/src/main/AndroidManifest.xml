@@ -779,6 +779,27 @@
         <meta-data
             android:name="com.google.android.gms.cast.framework.OPTIONS_PROVIDER_CLASS_NAME"
             android:value="com.music.bitchord.playback.cast.CastOptionsProvider" />
+
+        <!--
+          Spotify login's redirect. The Auth library (5.x) no longer declares
+          this filter itself; without it the login crashes the moment it starts.
+          Scheme and host come from SPOTIFY_REDIRECT_URI in local.properties,
+          through manifestPlaceholders in app/build.gradle.kts, so they always
+          match the redirect URI the request sends.
+        -->
+        <activity
+            android:name="com.spotify.sdk.android.auth.browser.RedirectUriReceiverActivity"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data
+                    android:scheme="${spotifyRedirectScheme}"
+                    android:host="${spotifyRedirectHost}"
+                    android:pathPattern=".*" />
+            </intent-filter>
+        </activity>
     </application>
 
 </manifest>

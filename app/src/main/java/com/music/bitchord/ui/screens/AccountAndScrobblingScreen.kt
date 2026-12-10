@@ -1,7 +1,6 @@
 package com.music.bitchord.ui.screens
 
 import com.music.bitchord.ui.icons.SfIcons
-import com.music.bitchord.auth.clearSpotifyWebSession
 import androidx.compose.foundation.layout.Column
 import androidx.compose.material3.HorizontalDivider
 import com.music.bitchord.sharedui.resources.Res
@@ -65,7 +64,8 @@ fun AccountAndScrobblingScreen(
     val discordToken by AppSettings.discordToken.collectAsStateWithLifecycle()
     val discordUsername by AppSettings.discordUsername.collectAsStateWithLifecycle()
     val discordRpcEnabled by AppSettings.discordRpcEnabled.collectAsStateWithLifecycle()
-    val spotifyConnected by AppSettings.spotifySpdcToken.collectAsStateWithLifecycle()
+    // The Spotify Auth library session (see SpotifyAuth), not the old web-player cookie.
+    val spotifySession by com.music.bitchord.auth.SpotifyAuth.session.collectAsStateWithLifecycle()
     val youtubePremiumAudio by AppSettings.youtubePremiumAudio.collectAsStateWithLifecycle()
 
     Column(
@@ -119,24 +119,21 @@ fun AccountAndScrobblingScreen(
 
         SettingsGroup(
             header = stringResource(R.string.spotify),
-            footer = stringResource(R.string.spotify_connect_subtitle),
+            footer = stringResource(R.string.spotify_account_subtitle),
         ) {
+            val session = spotifySession
             SettingsRow(
                 iconPainter = painterResource(Res.drawable.spotify_logo),
                 title = stringResource(R.string.spotify),
-                subtitle = stringResource(
-                    if (spotifyConnected.isNotBlank()) R.string.connected else R.string.tap_to_connect,
-                ),
+                subtitle = session?.displayName
+                    ?: stringResource(if (session != null) R.string.connected else R.string.tap_to_connect),
                 onClick = onOpenSpotify,
             )
-            if (spotifyConnected.isNotBlank()) {
+            if (session != null) {
                 FullWidthDivider()
                 DestructiveRow(
                     label = stringResource(R.string.spotify_disconnect),
-                    onClick = {
-                        clearSpotifyWebSession()
-                        AppSettings.setSpotifySpdcToken("")
-                    },
+                    onClick = { com.music.bitchord.auth.SpotifyAuth.signOut() },
                 )
             }
         }

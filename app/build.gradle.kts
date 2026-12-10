@@ -36,6 +36,37 @@ val lastfmSecret: String = (
     ).trim()
 
 /*
+ * Spotify login (Auth library, authorization code with PKCE). The Client ID is
+ * public by design but still kept out of the repository: CI writes it into
+ * local.properties from the SPOTIFY_CLIENT_ID secret. No client secret exists
+ * anywhere in the app; PKCE replaces it. The redirect URI has to match the one
+ * registered in the Spotify dashboard exactly, and its scheme and host also
+ * feed the manifest's redirect intent-filter (see manifestPlaceholders below).
+ */
+val spotifyClientId: String = (
+    localProps.getProperty("SPOTIFY_CLIENT_ID")
+        ?: System.getenv("SPOTIFY_CLIENT_ID")
+        ?: ""
+    ).trim()
+val spotifyRedirectUri: String = (
+    localProps.getProperty("SPOTIFY_REDIRECT_URI")
+        ?: System.getenv("SPOTIFY_REDIRECT_URI")
+        ?: ""
+    ).trim().ifEmpty { "bitchordspot://callback" }
+val spotifyRedirectParts: Pair<String, String> = runCatching {
+    val uri = java.net.URI(spotifyRedirectUri)
+    val scheme = uri.scheme?.takeIf { it.isNotBlank() } ?: error("no scheme")
+    val host = (uri.host ?: uri.rawAuthority)?.takeIf { it.isNotBlank() } ?: error("no host")
+    scheme to host
+}.getOrElse {
+    logger.warn("SPOTIFY_REDIRECT_URI '$spotifyRedirectUri' is not a scheme://host URI; using bitchordspot://callback for the manifest.")
+    "bitchordspot" to "callback"
+}
+if (spotifyClientId.isEmpty()) {
+    logger.warn("SPOTIFY_CLIENT_ID is not set (local.properties): Spotify sign-in won't work in this build.")
+}
+
+/*
  * Where Listen Together's party server lives. Not a credential — it is a public
  * URL, and every device in a party has to be pointed at the same one — but it is
  * deployment-specific rather than a property of the source, which is what puts
@@ -109,6 +140,11 @@ android {
             "ADDON_AUTH_URL",
             "\"${addonAuthServer.replace("\\", "\\\\").replace("\"", "\\\"")}\"",
         )
+        buildConfigField("String", "SPOTIFY_CLIENT_ID", "\"${spotifyClientId.replace("\\", "\\\\").replace("\"", "\\\"")}\"")
+        buildConfigField("String", "SPOTIFY_REDIRECT_URI", "\"${spotifyRedirectUri.replace("\\", "\\\\").replace("\"", "\\\"")}\"")
+        // The Auth library's RedirectUriReceiverActivity filter in AndroidManifest.xml.
+        manifestPlaceholders["spotifyRedirectScheme"] = spotifyRedirectParts.first
+        manifestPlaceholders["spotifyRedirectHost"] = spotifyRedirectParts.second
         // Which release assets are this app's: the phone and TV APKs ship in
         // the same GitHub release, told apart by file name. See
         // AppUpdateChecker.apkAssetUrl.
@@ -429,6 +465,9 @@ dependencies {
 
     // ---- Auth/session storage ----
     implementation("androidx.security:security-crypto:1.1.0-alpha06")
+
+    // ---- Spotify login: the official Auth library (authorization code + PKCE) ----
+    implementation("com.spotify.android:auth:5.0.0")
 
     // ---- JS module execution: QuickJS VM for style source plugins ----
     // Held at InnerTubeX's version; the same VM runs QuickJsExecutor's module sources.
