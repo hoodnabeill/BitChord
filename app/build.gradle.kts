@@ -470,6 +470,13 @@ dependencies {
     // ---- Spotify login: the official Auth library (authorization code + PKCE) ----
     implementation("com.spotify.android:auth:5.0.0")
 
+    // ---- Spotify playback: the official App Remote SDK (the Spotify app plays the audio) ----
+    // Not on Maven: the AAR is vendored from github.com/spotify/android-sdk's
+    // latest release (v0.8.0), Apache-2.0, licence and notice beside it in libs/.
+    // It maps its protocol messages with Gson, which it does not bring itself.
+    implementation(files("libs/spotify-app-remote-release-0.8.0.aar"))
+    implementation("com.google.code.gson:gson:2.11.0")
+
     // ---- Spotify Web API: Retrofit over the shared OkHttp transport, JSON via kotlinx.serialization ----
     // Retrofit 3 ships the kotlinx.serialization converter as a first-party artifact.
     implementation("com.squareup.retrofit2:retrofit:3.0.0")

@@ -130,6 +130,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.music.bitchord.auth.DiscordLoginScreen
+import com.music.bitchord.auth.SpotifyAuth
 import com.music.bitchord.auth.SpotifyLoginScreen
 import com.music.bitchord.auth.WebSessionMode
 import com.music.bitchord.auth.YtMusicLoginScreen
@@ -265,6 +266,9 @@ import com.music.bitchord.playback.PlaybackController
 import com.music.bitchord.playback.rememberMediaController
 import com.music.bitchord.playback.rememberPlaybackController
 import com.music.bitchord.playback.rememberPlayerState
+import com.music.bitchord.playback.spotify.SpotifyPlayback
+import com.music.bitchord.playback.spotify.SpotifyRemote
+import com.music.bitchord.playback.spotify.rememberSpotifyPlayback
 import com.music.bitchord.playback.setQueueDragActive
 import com.music.bitchord.ui.MainViewModel
 import com.music.bitchord.ui.SearchSource
@@ -1126,8 +1130,14 @@ private fun BitChordApp(
         }
     }
     val controller = rememberMediaController()
+    val mediaPlayback = rememberPlaybackController(controller)
+    // Signed in to Spotify, the Spotify app plays the music (App Remote) and
+    // BitChord's own playback service stays idle; see [SpotifyPlayback].
+    val spotifySession by SpotifyAuth.session.collectAsStateWithLifecycle()
+    val onSpotify = spotifySession != null && SpotifyAuth.isConfigured
+    val spotifyPlayback = rememberSpotifyPlayback(active = onSpotify)
     // The transport the screens drive; see [PlaybackController].
-    val playbackController: PlaybackController = rememberPlaybackController(controller)
+    val playbackController: PlaybackController = if (onSpotify) spotifyPlayback else mediaPlayback
     val player = rememberPlayerState(playbackController)
     val queueUndo by QueueScreenUndo.notice.collectAsStateWithLifecycle()
     // A music video's picture follows this controller's clock — see [MusicVideoEngine].
@@ -1163,6 +1173,17 @@ private fun BitChordApp(
         val shown = queueNotice ?: return@LaunchedEffect
         delay(3_000)
         if (queueNotice?.id == shown.id) queueNotice = null
+    }
+    // Why a Spotify request didn't play, on the same strip.
+    LaunchedEffect(Unit) {
+        SpotifyPlayback.messages.collect { message -> showQueueNotice(context.getString(message)) }
+    }
+    // Said once when the app opens without the Spotify app to play through.
+    val spotifyConnection by SpotifyRemote.connection.collectAsStateWithLifecycle()
+    LaunchedEffect(onSpotify, spotifyConnection) {
+        if (onSpotify && spotifyConnection == SpotifyRemote.Connection.NotInstalled) {
+            showQueueNotice(context.getString(R.string.spotify_app_missing))
+        }
     }
     // Why a control did nothing, on the same strip above the mini player that
     // already answers "added to queue". Reached from every surface that had a
@@ -1208,7 +1229,9 @@ private fun BitChordApp(
             }
         }
     }
-    val shuffleEnabled by QueueShuffle.enabled.collectAsStateWithLifecycle()
+    val queueShuffleEnabled by QueueShuffle.enabled.collectAsStateWithLifecycle()
+    val spotifyShuffling by SpotifyPlayback.shuffling.collectAsStateWithLifecycle()
+    val shuffleEnabled = if (onSpotify) spotifyShuffling else queueShuffleEnabled
     // For the version switch's "there is no other version" notice.
     val versionContext = LocalContext.current
     // Tracks whose other cut a switch looked for and didn't find: their menu
@@ -1595,6 +1618,17 @@ private fun BitChordApp(
         activeRadioSeed = null
         scope.launch {
             if (refusedByHost()) return@launch
+            if (onSpotify) {
+                // Album and playlist pages in page order play as their Spotify
+                // context, so Next and Previous follow the page.
+                controller?.takeIf { it.isPlaying }?.pause()
+                SpotifyPlayback.playList(
+                    songs,
+                    index,
+                    contextUri = if (boundedContext) SpotifyPlayback.contextUriFor(source.id) else null,
+                )
+                return@launch
+            }
             val c = controller ?: return@launch
             val currentTimeline = player.queue.takeIf { it.size == c.mediaItemCount }
                 ?: (0 until c.mediaItemCount).map { c.getMediaItemAt(it).toSong() }
@@ -1687,6 +1721,12 @@ private fun BitChordApp(
         activeRadioSeed = null
         scope.launch {
             if (refusedByHost()) return@launch
+            if (onSpotify) {
+                // The song on its own; the Spotify app carries on from it.
+                controller?.takeIf { it.isPlaying }?.pause()
+                SpotifyPlayback.playList(listOf(song), 0, contextUri = null)
+                return@launch
+            }
             val c = controller ?: return@launch
             val currentTimeline = player.queue.takeIf { it.size == c.mediaItemCount }
                 ?: (0 until c.mediaItemCount).map { c.getMediaItemAt(it).toSong() }
@@ -1710,7 +1750,20 @@ private fun BitChordApp(
      * destroy the queue already playing. Once ready, the whole old queue is
      * replaced in one Media3 operation.
      */
-    val startRadio: (Song) -> Unit = { song ->
+    val startRadio: (Song) -> Unit = startRadio@{ song ->
+        if (onSpotify) {
+            // No station API for this app on Spotify: play the song and let
+            // the Spotify app's own autoplay carry on from it.
+            if (!refusedByHost()) {
+                playRequestGeneration++
+                activeRadioSeed = null
+                scope.launch {
+                    controller?.takeIf { it.isPlaying }?.pause()
+                    SpotifyPlayback.playList(listOf(song), 0, contextUri = null)
+                }
+            }
+            return@startRadio
+        }
         val originalController = controller
         if (originalController != null && !refusedByHost()) {
             val request = ++playRequestGeneration
@@ -1845,6 +1898,12 @@ private fun BitChordApp(
     val addToQueue: (Song) -> Unit = { song ->
         scope.launch {
             if (refusedByHost()) return@launch
+            if (onSpotify) {
+                if (SpotifyPlayback.enqueue(song)) {
+                    showQueueNotice(context.getString(R.string.song_added_to_queue))
+                }
+                return@launch
+            }
             // The end of what the user queued, not the end of the queue: a song
             // asked for by name outranks whatever AutoPlay lined up behind it.
             controller?.let {
@@ -1877,6 +1936,13 @@ private fun BitChordApp(
     val playNext: (Song) -> Unit = { song ->
         scope.launch {
             if (refusedByHost()) return@launch
+            if (onSpotify) {
+                // Spotify's queue plays right after the current track.
+                if (SpotifyPlayback.enqueue(song)) {
+                    showQueueNotice(context.getString(R.string.song_will_play_next))
+                }
+                return@launch
+            }
             controller?.let {
                 if (ListenTogether.state.value.inParty) {
                     val upcoming = (it.mediaItemCount - (it.currentMediaItemIndex + 1)).coerceAtLeast(0)
@@ -2665,11 +2731,17 @@ private fun BitChordApp(
             onNext = { playbackController.skipToNext() },
             onPrevious = { playbackController.skipToPrevious() },
             previousRestarts = {
-                controller?.let {
-                    it.currentPosition > it.maxSeekToPreviousPosition || !it.hasPreviousMediaItem()
-                } ?: true
+                if (onSpotify) {
+                    SpotifyPlayback.previousRestarts()
+                } else {
+                    controller?.let {
+                        it.currentPosition > it.maxSeekToPreviousPosition || !it.hasPreviousMediaItem()
+                    } ?: true
+                }
             },
-            currentPlaybackSong = { controller?.currentMediaItem?.toSong() },
+            currentPlaybackSong = {
+                if (onSpotify) SpotifyPlayback.state.value.song else controller?.currentMediaItem?.toSong()
+            },
             onBlockedControl = showHostOnlyNotice,
             onSeekFraction = { fraction ->
                 if (playbackController.isConnected) {
@@ -2748,7 +2820,11 @@ private fun BitChordApp(
                 // this path and the notification use exactly one loader.
                 controller?.toggleAutoplay()
             },
-            onJumpTo = { index ->
+            onJumpTo = onJumpTo@{ index ->
+                if (onSpotify) {
+                    SpotifyPlayback.jumpTo(index)
+                    return@onJumpTo
+                }
                 controller?.let { c ->
                     // The session applies the jump plan to its own player (see
                     // its seekTo override); editing the queue from here would

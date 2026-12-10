@@ -8639,6 +8639,17 @@ class PlaybackService : MediaLibraryService() {
      * music continues past the swipe, which is the default Android behaviour for
      * a foreground-service-backed media session.
      */
+    /**
+     * Signed in to Spotify, the Spotify app plays the music and posts its own
+     * media notification, so this service's would be a second one for the
+     * same song. Held back then — unless Media3 needs it to bring the service
+     * to the foreground, which it can't skip without the system killing it.
+     */
+    override fun onUpdateNotification(session: MediaSession, startInForegroundRequired: Boolean) {
+        if (com.music.bitchord.playback.spotify.SpotifyPlayback.ownsPlayback && !startInForegroundRequired) return
+        super.onUpdateNotification(session, startInForegroundRequired)
+    }
+
     override fun onTaskRemoved(rootIntent: Intent?) {
         super.onTaskRemoved(rootIntent)
         if (AppSettings.stopOnTaskRemoved.value) {

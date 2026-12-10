@@ -445,3 +445,31 @@ controls that have no Spotify equivalent (e.g. music-video toggle, dislike).
   screen, mini player and glass nav bar transport go through it. Media3-only
   commands (bounded context, radio, undo, version swap, autoplay) still use
   the `MediaController`.
+
+## 9. Playback through App Remote (in place)
+
+- **SDK:** `app/libs/spotify-app-remote-release-0.8.0.aar` (latest release of
+  `spotify/android-sdk`, Apache-2.0; `spotify-app-remote-LICENSE` and `-NOTICE`
+  beside it) plus Gson, which it maps its protocol with.
+- **`APP/playback/spotify/SpotifyRemote.kt`** – the App Remote link. Connected
+  when the app starts and each time it returns to the foreground while signed in
+  to Spotify, reconnected with back-off when it drops, closed on sign-out.
+  `Connection.NotInstalled` (and the other failure reasons) map to the messages
+  shown on the existing notice strip above the mini player.
+- **`APP/playback/spotify/SpotifyPlayback.kt`** – `object SpotifyPlayback :
+  PlaybackController`. `MainActivity` uses it instead of `MediaControllerPlayback`
+  while a Spotify session exists, so `NowPlayingScreen`, `MiniPlayer` and the
+  queue sheet are unchanged. Album / playlist / Liked Songs pages in page order
+  play as their context (`play(contextUri)` + `skipToIndex`, corrected through the
+  Web API by track URI if a hidden entry shifted the index); other lists start
+  through App Remote and are handed to Spotify as a URI list
+  (`PUT /me/player/play`), or walked by BitChord if that is refused. The queue
+  sheet shows the played list, or Spotify's own queue (`GET /me/player/queue`)
+  for music started elsewhere and while shuffling. Cover art comes from the list
+  or from App Remote's image id (`spotify:image:<id>` ->
+  `https://i.scdn.co/image/<id>`), with `GET /tracks/{id}` as the fallback.
+- A Media3 `SimpleBasePlayer` inside `PlaybackService` was not used: the Spotify
+  app already owns the media session, notification, lock screen and headset
+  buttons, so a BitChord session over it would be a second notification and a
+  second media-button target. `PlaybackService` stays idle on Spotify and its
+  `onUpdateNotification` holds BitChord's notification back.

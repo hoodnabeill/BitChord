@@ -2,7 +2,10 @@ package com.music.bitchord.data.spotify
 
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import retrofit2.Response
+import retrofit2.http.Body
 import retrofit2.http.GET
+import retrofit2.http.PUT
 import retrofit2.http.Path
 import retrofit2.http.Query
 
@@ -87,6 +90,28 @@ internal interface SpotifyWebApi {
 
     @GET("me/player/recently-played")
     suspend fun recentlyPlayed(@Query("limit") limit: Int): SpRecentlyPlayed
+
+    // ---- Playback helpers. The Spotify app plays the audio through App
+    // Remote; these only fill the gaps App Remote leaves (see SpotifyPlayback).
+
+    /** One track, for the artwork of a track App Remote reports without a usable image. */
+    @GET("tracks/{id}")
+    suspend fun track(@Path("id") id: String): SpTrack
+
+    /** What the Spotify app will play next, which App Remote doesn't expose. */
+    @GET("me/player/queue")
+    suspend fun playerQueue(): SpPlayerQueue
+
+    /**
+     * Starts a list of tracks (or a context at a given track) on the active
+     * device, the phone's Spotify app once App Remote has played on it.
+     * 204 on success; 403 without Premium, 404 without an active device.
+     */
+    @PUT("me/player/play")
+    suspend fun startPlayback(
+        @Query("device_id") deviceId: String?,
+        @Body body: SpStartPlayback,
+    ): Response<Unit>
 
     companion object {
         const val BASE_URL = "https://api.spotify.com/v1/"
@@ -240,4 +265,26 @@ internal data class SpPlayHistory(
 internal data class SpRecentlyPlayed(
     val items: List<SpPlayHistory?> = emptyList(),
     val next: String? = null,
+)
+
+@Serializable
+internal data class SpPlayerQueue(
+    @SerialName("currently_playing") val currentlyPlaying: SpTrack? = null,
+    val queue: List<SpTrack?> = emptyList(),
+)
+
+/** Where [SpStartPlayback] starts: a position in the list, or a track URI in it. */
+@Serializable
+internal data class SpOffset(
+    val position: Int? = null,
+    val uri: String? = null,
+)
+
+/** Body of `PUT /me/player/play`. Unset fields are left out (defaults aren't encoded). */
+@Serializable
+internal data class SpStartPlayback(
+    @SerialName("context_uri") val contextUri: String? = null,
+    val uris: List<String>? = null,
+    val offset: SpOffset? = null,
+    @SerialName("position_ms") val positionMs: Long? = null,
 )

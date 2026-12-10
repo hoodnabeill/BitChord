@@ -94,3 +94,12 @@
 -dontwarn org.conscrypt.**
 -dontwarn com.android.org.conscrypt.**
 -dontwarn io.github.muntashirakon.adb.**
+
+# ---- Spotify App Remote SDK ------------------------------------------------------
+# Its protocol types are filled in by Gson through reflection; the AAR's own
+# consumer rules cover most of this, repeated here for the vendored file AAR.
+-keep class com.spotify.protocol.** { *; }
+-keep class com.spotify.android.appremote.** { *; }
+-dontwarn com.spotify.protocol.**
+-dontwarn com.spotify.android.appremote.**
+-dontwarn com.fasterxml.jackson.**
