@@ -37,10 +37,14 @@ its code are their work.
   General Public License v3.0: the native playback core in `native/`
   (`Cargo.toml`, `src/`, `vendor/`) and the Kotlin bindings in
   `app/src/main/java/com/music/bitchord/playback/librespot/` are ported from
-  Square's `native/` crate and its `NativeBridge` / `AudioOutput`. Package
-  names were changed (`dev.lelonio.square` to `com.music.bitchord`) and
-  Square's DJ module was left out. Square's licence is kept in
-  `native/LICENSE-Square`.
+  Square's `native/` crate and its `NativeBridge` / `AudioOutput`. The
+  Spotify sign-in (`app/src/main/java/com/music/bitchord/auth/SpotifyLoopback.kt`,
+  `LoginKeepAlive.kt`, `EngineCredentials.kt`, `SpotifyStreamingAuth.kt`) is
+  ported from Square's `auth/` (`SpotifyOAuth`, `LoginKeepAlive`,
+  `EngineCredentials`, `TokenStore`), and the Client ID setup's steps and
+  wording follow Square's onboarding. Package names were changed
+  (`dev.lelonio.square` to `com.music.bitchord`) and Square's DJ module was
+  left out. Square's licence is kept in `native/LICENSE-Square`.
 - **librespot** by Paul Lietar and the librespot contributors
   ([github.com/librespot-org/librespot](https://github.com/librespot-org/librespot)),
   MIT licence: the Spotify engine. `librespot-core`, `librespot-playback` and

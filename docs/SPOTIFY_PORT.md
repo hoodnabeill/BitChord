@@ -14,11 +14,10 @@ Spotify library underneath.
 > the Web Playback SDK fallback, Spotify's DJ and decrypting downloads to plain
 > files are not ported.
 
-- **Login:** in the browser (`auth/SpotifyAuth.kt`, `SpotifyRedirectActivity`),
-  authorization code with PKCE. Each user will paste their own Client ID in a
-  guided first-run setup (Spotify caps each developer app at 5 users); until
-  then the Client ID and redirect URI come from `local.properties` (written by
-  CI from secrets).
+- **Login:** in the browser, authorization code with PKCE over the loopback
+  redirect `http://127.0.0.1:5588/login`. Each user pastes their own Client ID
+  in a guided first-run setup (Spotify caps each developer app at 5 users);
+  playback signs in separately as librespot's client. See section 13.
 - **Browsing:** Spotify Web API (`https://api.spotify.com/v1/...`) with the
   user's access token.
 - **Playback (target):** librespot, in `native/` (Rust, ported from Square),
@@ -394,7 +393,7 @@ artist / playlist pages live on `MainViewModel.detailStack` and are drawn by
 
 ### Build / config
 
-- `app/build.gradle.kts` – `buildConfigField`s for `SPOTIFY_CLIENT_ID` / `SPOTIFY_REDIRECT_URI` from `localProps`; `manifestPlaceholders` for `redirectSchemeName` / `redirectHostName` (Auth library requires them); `implementation("com.spotify.android:auth:<ver>")`, `implementation(files("libs/spotify-app-remote-release-*.aar"))`, `com.google.code.gson:gson` (App Remote needs it). Optionally drop InnerTubeX / NewPipe / onnxruntime later to shrink the APK.
+- `app/build.gradle.kts` – (superseded in phase B: only `SPOTIFY_CLIENT_ID_PREFILL`, dev flavor) `buildConfigField`s for `SPOTIFY_CLIENT_ID` / `SPOTIFY_REDIRECT_URI` from `localProps`; `manifestPlaceholders` for `redirectSchemeName` / `redirectHostName` (Auth library requires them); `implementation("com.spotify.android:auth:<ver>")`, `implementation(files("libs/spotify-app-remote-release-*.aar"))`, `com.google.code.gson:gson` (App Remote needs it). Optionally drop InnerTubeX / NewPipe / onnxruntime later to shrink the APK.
 - `app/src/main/AndroidManifest.xml` – `<queries><package android:name="com.spotify.music"/></queries>`, redirect intent filter if not merged from the Auth AAR.
 - `.github/workflows/spotify-port.yml` – already writes `SPOTIFY_CLIENT_ID` / `SPOTIFY_REDIRECT_URI` to `local.properties`.
 
@@ -574,6 +573,38 @@ Rust with the `aarch64-linux-android` target and cargo-ndk 4.1.2, caches
 `app/proguard-rules.pro`.
 
 Still to come: the Media3 player over the engine (Square's
-`LibrespotPlayer`), wiring it into `PlaybackService` in place of App Remote,
-and the Client ID setup. The engine's `start(clientId, accessToken, ...)`
-needs the Client ID the token was minted for, or login5 refuses it.
+`LibrespotPlayer`), wiring it into `PlaybackService` in place of App Remote.
+The engine's `start(clientId, accessToken, ...)` needs the Client ID the token
+was minted for, or login5 refuses it: start it with
+`SpotifyStreamingAuth.CLIENT_ID` and `SpotifyStreamingAuth.accessToken()`
+(section 13).
+
+---
+
+## 13. Sign-in and the Client ID setup (phase B)
+
+Ported from Square's `auth/` (`SpotifyOAuth`, `LoginKeepAlive`,
+`EngineCredentials`, `TokenStore`, `WebApiAccount`) and its onboarding.
+
+| Path | What it is |
+|---|---|
+| `APP/auth/SpotifyLoopback.kt` | PKCE pair, the authorize URL, a one-shot HTTP listener on `127.0.0.1:5588` that catches `/login?code=…&state=…`, and the token endpoint (exchange, refresh, `invalid_grant` as `TokenRejected`). The browser is opened with a plain `ACTION_VIEW`. The page it lands on links to `<applicationId>://return`. |
+| `APP/auth/LoginKeepAlive.kt` | A `dataSync` foreground service held while the browser is up, so Android doesn't freeze the app and leave the browser's redirect unanswered. |
+| `APP/auth/SpotifyAuth.kt` | The **Web API** session with the user's own Client ID (`clientId`, saved in plain prefs `spotify_setup`; a Client ID is public under PKCE). `connect(context, id)` saves it and runs the browser sign-in; changing it drops tokens issued for the old one. Tokens in the encrypted store `spotify_auth_secure`, refreshed with that Client ID. `signOut()` ends this and the playback sign-in; `forgetClientId()` starts the setup over. A session saved by a build from before this phase adopts that build's baked Client ID so it keeps refreshing. |
+| `APP/auth/SpotifyStreamingAuth.kt` | The **playback** session as librespot's keymaster client `65b708073fc0480ea92a077233ca87bd` with librespot's scopes (`streaming`, …). Tokens in the encrypted store `spotify_stream_secure`; `accessToken()` refreshes under a lock. `signedIn` is true while there are tokens or the engine kept its own credential. |
+| `APP/auth/EngineCredentials.kt` | The engine's reusable credential in `filesDir/librespot/reusable/credentials.json` (the `credentialsDir` `LibrespotEngine.start` passes). Deleted on sign-out. |
+| `APP/auth/SpotifyRedirectActivity.kt` | No longer the redirect: only the target of the "Back to the app" link, it brings the app's task to the front. |
+| `APP/ui/screens/SpotifyAccountScreen.kt` | The Spotify page (Settings > Account & integrations > Spotify, unchanged entry point). Signed in: name and Sign out, as before. Otherwise the guide: 1 · open the dashboard, seven numbered steps (Square's wording), the Redirect URI with Copy, the Client ID field and Connect; 2 · Sign in to play. Built from `SettingsGroup` / `SettingsRow` / `RowDivider`, the Wear OS install page's `Step`, `ActionPill` and `PrimaryButton` (shared as `SetupStep` / `SetupActionPill`), and `PillTextField`. |
+
+First run: `MainActivity` passes `signedIn = true` to the welcome so it ends
+after its first page instead of offering a YouTube sign-in, and pushes
+`AppRoute.Spotify` once the welcome is done, or on any launch where no Client
+ID was ever saved (once per launch). `BuildConfig.SPOTIFY_CLIENT_ID_PREFILL`
+(dev flavor only, from the `SPOTIFY_CLIENT_ID` secret; empty in prod) only
+prefills the Client ID field. `SpotifyRemote` (App Remote, interim) uses the
+saved Client ID and the loopback redirect. The Spotify Auth library is no
+longer called; it stays in the build beside App Remote until both go.
+
+What the user registers in their own app: Redirect URI
+`http://127.0.0.1:5588/login`, API "Web API". No package name or SHA-1 is
+needed for the Web API (App Remote still needs them until playback moves).

@@ -1312,6 +1312,35 @@
     <string name="spotify_account_subtitle">Sign in to use your Spotify library. The Spotify app plays the music.</string>
     <string name="spotify_signed_in_as">Signed in as</string>
     <string name="spotify_not_configured">This build has no Spotify Client ID, so sign-in is unavailable.</string>
+    <!-- Spotify sign-in and the Client ID setup (SpotifyAccountScreen); wording after Square's onboarding. -->
+    <string name="spotify_signing_in">Signing in to Spotify…</string>
+    <string name="spotify_signing_in_channel">Spotify sign-in</string>
+    <string name="spotify_browser_done">Signed in. You can go back to the app.</string>
+    <string name="spotify_browser_return">Back to the app</string>
+    <string name="spotify_setup_intro">BitChord Spot needs Spotify Premium and a free Spotify developer app of your own. Two steps, once.</string>
+    <string name="spotify_setup_app_header">1 · Your Spotify app</string>
+    <string name="spotify_setup_open_dashboard">Open the Spotify dashboard</string>
+    <string name="spotify_setup_dashboard_host" translatable="false">developer.spotify.com/dashboard</string>
+    <string name="spotify_setup_step_login">Log in with the Spotify account you listen with.</string>
+    <string name="spotify_setup_step_create">Press “Create app”.</string>
+    <string name="spotify_setup_step_names">App name and description: anything you like, for instance BitChord Spot. Website: leave it empty.</string>
+    <string name="spotify_setup_step_redirect">Redirect URI: paste the address below and press “Add”. Check that it appears in the list under the field, or it isn\'t saved.</string>
+    <string name="spotify_setup_step_api">Under “Which API/SDKs are you planning to use?” tick Web API.</string>
+    <string name="spotify_setup_step_save">Accept the terms and press “Save”.</string>
+    <string name="spotify_setup_step_client_id">On the app\'s page press “Settings”: the Client ID is under “Basic Information”. Copy it, paste it below and press Connect.</string>
+    <string name="spotify_setup_redirect_label">Redirect URI</string>
+    <string name="spotify_setup_copy">Copy</string>
+    <string name="spotify_setup_secret_note">The Client secret isn\'t needed: don\'t copy it or enter it anywhere. Spotify lets each developer app have five users, so everyone sets up their own.</string>
+    <string name="spotify_setup_client_id_hint">Client ID</string>
+    <string name="spotify_setup_connect">Connect</string>
+    <string name="spotify_setup_connect_note">The browser opens to confirm. If it shows an error, the Redirect URI is nearly always missing from the list in step 4.</string>
+    <string name="spotify_setup_client_id_linked">Client ID connected</string>
+    <string name="spotify_setup_change">Change</string>
+    <string name="spotify_setup_playback_header">2 · Allow playback</string>
+    <string name="spotify_setup_playback_body">BitChord Spot plays the music itself. Sign in once more so Spotify lets it stream.</string>
+    <string name="spotify_setup_playback_button">Sign in to play</string>
+    <string name="spotify_setup_playback_done">Playback allowed</string>
+    <string name="spotify_setup_waiting">Waiting for Spotify in the browser…</string>
     <string name="onboarding_title">Millions of songs, stream on BitChord</string>
     <string name="onboarding_name_prompt">What should we call you?</string>
     <string name="onboarding_name_hint">Your name</string>

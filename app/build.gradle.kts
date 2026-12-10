@@ -1,4 +1,3 @@
-import java.net.URI
 import java.util.Properties
 import java.security.MessageDigest
 import java.io.FileInputStream
@@ -37,35 +36,18 @@ val lastfmSecret: String = (
     ).trim()
 
 /*
- * Spotify login (Auth library, authorization code with PKCE). The Client ID is
- * public by design but still kept out of the repository: CI writes it into
- * local.properties from the SPOTIFY_CLIENT_ID secret. No client secret exists
- * anywhere in the app; PKCE replaces it. The redirect URI has to match the one
- * registered in the Spotify dashboard exactly, and its scheme and host also
- * feed the manifest's redirect intent-filter (see manifestPlaceholders below).
+ * Spotify: each user pastes their own Client ID in the app's guided setup
+ * (SpotifyAuth.clientId), so nothing here is needed to sign in. A Client ID in
+ * local.properties (CI writes it from the SPOTIFY_CLIENT_ID secret) only
+ * prefills that setup in the dev flavor, as SPOTIFY_CLIENT_ID_PREFILL; the prod
+ * flavor gets an empty one. No client secret exists anywhere (PKCE), and the
+ * redirect is the fixed loopback http://127.0.0.1:5588/login.
  */
-val spotifyClientId: String = (
+val spotifyClientIdPrefill: String = (
     localProps.getProperty("SPOTIFY_CLIENT_ID")
         ?: System.getenv("SPOTIFY_CLIENT_ID")
         ?: ""
     ).trim()
-val spotifyRedirectUri: String = (
-    localProps.getProperty("SPOTIFY_REDIRECT_URI")
-        ?: System.getenv("SPOTIFY_REDIRECT_URI")
-        ?: ""
-    ).trim().ifEmpty { "bitchordspot://callback" }
-val spotifyRedirectParts: Pair<String, String> = runCatching {
-    val uri = URI(spotifyRedirectUri)
-    val scheme = uri.scheme?.takeIf { it.isNotBlank() } ?: error("no scheme")
-    val host = (uri.host ?: uri.rawAuthority)?.takeIf { it.isNotBlank() } ?: error("no host")
-    scheme to host
-}.getOrElse {
-    logger.warn("SPOTIFY_REDIRECT_URI '$spotifyRedirectUri' is not a scheme://host URI; using bitchordspot://callback for the manifest.")
-    "bitchordspot" to "callback"
-}
-if (spotifyClientId.isEmpty()) {
-    logger.warn("SPOTIFY_CLIENT_ID is not set (local.properties): Spotify sign-in won't work in this build.")
-}
 
 /*
  * Where Listen Together's party server lives. Not a credential — it is a public
@@ -154,11 +136,8 @@ android {
             "ADDON_AUTH_URL",
             "\"${addonAuthServer.replace("\\", "\\\\").replace("\"", "\\\"")}\"",
         )
-        buildConfigField("String", "SPOTIFY_CLIENT_ID", "\"${spotifyClientId.replace("\\", "\\\\").replace("\"", "\\\"")}\"")
-        buildConfigField("String", "SPOTIFY_REDIRECT_URI", "\"${spotifyRedirectUri.replace("\\", "\\\\").replace("\"", "\\\"")}\"")
-        // The Auth library's RedirectUriReceiverActivity filter in AndroidManifest.xml.
-        manifestPlaceholders["spotifyRedirectScheme"] = spotifyRedirectParts.first
-        manifestPlaceholders["spotifyRedirectHost"] = spotifyRedirectParts.second
+        // Only a prefill for the Client ID setup; set per flavor below.
+        buildConfigField("String", "SPOTIFY_CLIENT_ID_PREFILL", "\"\"")
         // Which release assets are this app's: the phone and TV APKs ship in
         // the same GitHub release, told apart by file name. See
         // AppUpdateChecker.apkAssetUrl.
@@ -206,6 +185,11 @@ android {
             dimension = "env"
             applicationId = "com.hood.bitchordspot"
             resValue("string", "app_name", "BitChord Spot")
+            buildConfigField(
+                "String",
+                "SPOTIFY_CLIENT_ID_PREFILL",
+                "\"${spotifyClientIdPrefill.replace("\\", "\\\\").replace("\"", "\\\"")}\"",
+            )
         }
         create("prod") {
             dimension = "env"
@@ -495,7 +479,9 @@ dependencies {
     // ---- Auth/session storage ----
     implementation("androidx.security:security-crypto:1.1.0-alpha06")
 
-    // ---- Spotify login: the official Auth library (authorization code + PKCE) ----
+    // ---- Spotify Auth library: no longer called (sign-in is SpotifyLoopback's
+    // own PKCE flow); kept beside App Remote until playback moves onto
+    // librespot, then both go. ----
     implementation("com.spotify.android:auth:5.0.0")
 
     // ---- Spotify playback: the official App Remote SDK (the Spotify app plays the audio) ----

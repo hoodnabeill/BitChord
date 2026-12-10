@@ -7,7 +7,6 @@ import java.lang.ref.WeakReference
 import androidx.annotation.StringRes
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ProcessLifecycleOwner
-import com.music.bitchord.BuildConfig
 import com.music.bitchord.R
 import com.music.bitchord.data.DebugLog as Log
 import com.spotify.android.appremote.api.ConnectionParams
@@ -157,8 +156,11 @@ object SpotifyRemote {
     }
 
     private fun connect(context: Context, interactive: Boolean) {
-        if (BuildConfig.SPOTIFY_CLIENT_ID.isBlank()) {
-            _connection.value = Connection.Failed(Reason.OTHER, "no client id in this build")
+        // The user's own Client ID from the setup (SpotifyAuth). App Remote
+        // is the interim player until playback moves onto librespot.
+        val clientId = com.music.bitchord.auth.SpotifyAuth.clientId.value
+        if (clientId.isBlank()) {
+            _connection.value = Connection.Failed(Reason.OTHER, "no Spotify Client ID set up")
             return
         }
         if (!SpotifyAppRemote.isSpotifyInstalled(context)) {
@@ -169,8 +171,8 @@ object SpotifyRemote {
         }
         val attempt = ++generation
         _connection.value = Connection.Connecting
-        val params = ConnectionParams.Builder(BuildConfig.SPOTIFY_CLIENT_ID)
-            .setRedirectUri(BuildConfig.SPOTIFY_REDIRECT_URI)
+        val params = ConnectionParams.Builder(clientId)
+            .setRedirectUri(com.music.bitchord.auth.SpotifyAuth.REDIRECT_URI)
             .showAuthView(interactive)
             .build()
         val listener = object : Connector.ConnectionListener {

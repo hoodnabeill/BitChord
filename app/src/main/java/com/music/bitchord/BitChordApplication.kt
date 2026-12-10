@@ -237,6 +237,8 @@ class BitChordApplication : Application(), SingletonImageLoader.Factory, Configu
         // After the join: its encrypted store shares the Keystore master key
         // with the ones opened above, and opens on its own IO coroutine.
         com.music.bitchord.auth.SpotifyAuth.init(this)
+        // The playback sign-in (librespot's client), kept apart from the Web API one.
+        com.music.bitchord.auth.SpotifyStreamingAuth.init(this)
         // Offline packages no record points at are reclaimed away from the
         // startup path: a save interrupted by process death, or a re-download
         // whose directory moved, leaves the whole package — segments, lyrics

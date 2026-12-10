@@ -689,12 +689,12 @@
             android:value="com.music.bitchord.playback.cast.CastOptionsProvider" />
 
         <!--
-          Spotify login's redirect: the browser login (SpotifyAuth.loginIntent)
-          comes back here with the code. Scheme and host come from
-          SPOTIFY_REDIRECT_URI in local.properties, through manifestPlaceholders
-          in app/build.gradle.kts, so they always match the redirect URI the
-          request sends. Only this activity may claim the redirect, or Android
-          asks which of two to open.
+          Spotify sign-in comes back over a loopback listener
+          (auth/SpotifyLoopback.kt, http://127.0.0.1:5588/login), not through
+          an activity. The browser's "done" page links here
+          (<applicationId>://return) to bring the app back to the front; the
+          scheme is the application id so the dev and prod builds never claim
+          each other's link.
         -->
         <activity
             android:name=".auth.SpotifyRedirectActivity"
@@ -707,11 +707,19 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data
-                    android:scheme="${spotifyRedirectScheme}"
-                    android:host="${spotifyRedirectHost}"
-                    android:pathPattern=".*" />
+                    android:scheme="${applicationId}"
+                    android:host="return" />
             </intent-filter>
         </activity>
+
+        <!--
+          Holds the app awake while Spotify's sign-in page is up in the
+          browser, so the loopback listener can answer it (auth/LoginKeepAlive.kt).
+        -->
+        <service
+            android:name=".auth.LoginKeepAlive"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
     </application>
 
 </manifest>

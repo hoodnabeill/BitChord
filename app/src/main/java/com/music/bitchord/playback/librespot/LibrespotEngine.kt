@@ -89,7 +89,7 @@ object LibrespotEngine {
             accessToken = accessToken,
             // filesDir, not cacheDir: the credentials librespot keeps must
             // survive the system reclaiming cache space.
-            credentialsDir = app.filesDir.resolve("librespot").absolutePath,
+            credentialsDir = com.music.bitchord.auth.EngineCredentials.dir(app).absolutePath,
             cacheDir = app.cacheDir.absolutePath,
             language = language,
             bitrateKbps = bitrateKbps,

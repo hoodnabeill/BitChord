@@ -13,9 +13,11 @@ machine, so nothing here was tapped).
 - The account is on the allow-list of the app in the Spotify developer
   dashboard (Development Mode apps only answer allow-listed users; everyone
   else gets 403 on every Web API call).
-- The dashboard has the redirect URI the build uses (`SPOTIFY_REDIRECT_URI`
-  secret, `bitchordspot://callback` if unset) and the Android package
-  `com.hood.bitchordspot` with the SHA-1 of the fixed debug keystore.
+- Your own developer app at developer.spotify.com has the Redirect URI
+  `http://127.0.0.1:5588/login` and "Web API" ticked (the setup page walks
+  through it). Until playback moves onto librespot, App Remote also needs the
+  Android package `com.hood.bitchordspot` with the SHA-1 of the fixed debug
+  keystore registered in that app.
 
 Column **Phone** says whether the item can only be checked on a real phone
 (everything that involves the Spotify app, the network or the OS lifecycle).
@@ -23,18 +25,25 @@ The rest is covered by the unit tests CI runs on every push.
 
 ---
 
-## 1. Login
+## 1. Login and the Client ID setup
 
 | # | Do this | Expect | Phone |
 |---|---|---|---|
-| 1.1 | Fresh install, open the Spotify page (Settings, Spotify) and tap **Sign in with Spotify**. | The Spotify app's consent screen (or a Custom Tab if the Spotify app isn't installed) lists the scopes. Accept: back in BitChord the page shows your display name; Home, Library and Search switch to your Spotify music. | yes |
-| 1.2 | Start sign-in and press Back on the consent screen. | Back on the Spotify page, no error, button enabled again. | yes |
-| 1.3 | Start sign-in, then deny. | "Spotify sign-in failed: access_denied" under the button. | yes |
-| 1.4 | Sign in, force-stop BitChord, open it again. | Still signed in (tokens come back from the encrypted store), no login prompt. | yes |
-| 1.5 | Sign out from the Spotify page. | Catalogue goes back to YouTube Music, the Spotify link is closed, no Spotify notice keeps appearing. | yes |
+| 1.1 | Fresh install (uninstall first). Finish the welcome's name page. | The Spotify page opens by itself with the guide: "1 · Your Spotify app" (dashboard row, seven steps, Redirect URI with Copy), the Client ID field (prefilled in this dev build if the secret is set) and Connect, then "2 · Allow playback". | yes |
+| 1.2 | Tap the dashboard row; tap Copy on the Redirect URI. | The browser opens developer.spotify.com/dashboard; `http://127.0.0.1:5588/login` is on the clipboard. | yes |
+| 1.3 | Paste your Client ID, tap Connect. | A "Signing in to Spotify…" notification; the browser shows Spotify's consent page; accept. The browser shows "Signed in. You can go back to the app." and a "Back to the app" link that brings BitChord Spot back. The page now shows "Client ID connected" with your name; Home, Library and Search switch to your Spotify music. | yes |
+| 1.4 | Tap "Sign in to play". | Browser again (librespot's consent, or straight back if already allowed); then the page shows "Signed in as" with your name and Sign out. | yes |
+| 1.5 | Wrong Client ID, or one whose app lacks the Redirect URI. | Spotify's error page in the browser ("INVALID_CLIENT" / "redirect_uri: not matching configuration"); back in the app nothing changes; after two minutes "Spotify sign-in timed out. Try again." | yes |
+| 1.6 | Start a sign-in and press Cancel on Spotify's page. | No error; the buttons are enabled again. | yes |
+| 1.7 | Sign in, force-stop BitChord Spot, open it again. | Still signed in (both sessions come back from the encrypted stores), no setup page. | yes |
+| 1.8 | Sign out (Spotify page, or Disconnect on Settings > Account & integrations). | Both sessions end, the engine credential in `files/librespot` is deleted, the catalogue goes back to YouTube Music; the Client ID is kept, so the setup shows the field prefilled with it and Connect is one tap. | yes |
+| 1.9 | "Change" next to "Client ID connected". | The Web API session ends and the guide shows the field again. | yes |
+| 1.10 | PKCE, authorize URL, redirect parsing. | Unit tests `SpotifyLoopbackTest`. | no |
 
-Code: `auth/SpotifyAuth.kt` (`loginIntent`, `completeLogin`, PKCE + state
-check), `ui/screens/SpotifyAccountScreen.kt`, `MainViewModel.followSpotifySession`.
+Code: `auth/SpotifyLoopback.kt`, `auth/SpotifyAuth.kt` (`connect`, `signOut`,
+`forgetClientId`), `auth/SpotifyStreamingAuth.kt`, `auth/LoginKeepAlive.kt`,
+`ui/screens/SpotifyAccountScreen.kt`, `MainActivity` (first-run push),
+`MainViewModel.followSpotifySession`.
 
 Known: on a cold start the stored session is read off the main thread, so the
 very first Home request can go to YouTube Music for a moment before the

@@ -1,19 +1,14 @@
 package com.music.bitchord.auth
 
-import android.app.Activity
 import android.content.Context
-import android.content.Intent
 import android.content.SharedPreferences
-import android.net.Uri
 import com.music.bitchord.BuildConfig
+import com.music.bitchord.R
 import com.music.bitchord.data.Http
 import com.music.bitchord.data.DebugLog as Log
-import com.spotify.sdk.android.auth.AuthorizationClient
-import com.spotify.sdk.android.auth.AuthorizationRequest
-import com.spotify.sdk.android.auth.AuthorizationResponse
-import com.spotify.sdk.android.auth.PKCEInformationFactory
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.channels.Channel
@@ -27,33 +22,39 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
-import okhttp3.FormBody
 import okhttp3.Request
 import java.io.IOException
-import java.util.UUID
 
 /**
- * Spotify sign-in through the official Auth library, using the authorization
- * code flow with PKCE: the app holds no client secret, it proves it started
- * the login by sending the code verifier when it trades the code for tokens.
+ * The Web API sign-in, with the Spotify Client ID the user registered
+ * themselves (the guided setup on [com.music.bitchord.ui.screens.SpotifyAccountScreen]).
+ * Every developer app is capped at five users by Spotify, so each user brings
+ * their own; it is kept on the device ([clientId]) and is the only Client ID
+ * the Web API is called with. A dev build may prefill the setup with the one
+ * baked into it ([prefillClientId]); nothing else reads that.
+ *
+ * Authorization code flow with PKCE (no client secret anywhere), coming back
+ * over the loopback redirect `http://127.0.0.1:5588/login` ([SpotifyLoopback]),
+ * which is what the user registers in their dashboard.
+ *
+ * Playback signs in separately, as librespot's client ([SpotifyStreamingAuth]);
+ * [signOut] ends both.
  *
  * Tokens live only in an encrypted store ([EncryptedPrefs.openSecure], no
  * plaintext fallback). The access token is refreshed ahead of expiry, both on
  * a timer while the process lives and on demand in [accessToken].
- *
- * Client ID and redirect URI come from BuildConfig, which reads them from
- * local.properties (written by CI from GitHub secrets).
  */
 object SpotifyAuth {
 
     private const val TAG = "SpotifyAuth"
     private const val PREFS = "spotify_auth_secure"
-    private const val TOKEN_URL = "https://accounts.spotify.com/api/token"
+    /** Plain prefs: a Client ID is public (PKCE), and the setup needs it before the encrypted store opens. */
+    private const val SETUP_PREFS = "spotify_setup"
+    private const val KEY_CLIENT_ID = "client_id"
     private const val ME_URL = "https://api.spotify.com/v1/me"
 
     /** How long to wait before trying a failed refresh again (network trouble, not a revoked grant). */
@@ -66,10 +67,14 @@ object SpotifyAuth {
     private const val KEY_SCOPE = "scope"
     private const val KEY_DISPLAY_NAME = "display_name"
     private const val KEY_USER_ID = "user_id"
-    private const val KEY_PENDING_VERIFIER = "pending_verifier"
-    private const val KEY_PENDING_STATE = "pending_state"
 
-    val SCOPES = arrayOf(
+    /** Where the user's developer app is registered. */
+    const val DASHBOARD_URL = "https://developer.spotify.com/dashboard"
+
+    /** What the user registers as the Redirect URI in their developer app. */
+    const val REDIRECT_URI = SpotifyLoopback.REDIRECT_URI
+
+    val SCOPES = listOf(
         "user-library-read",
         "user-library-modify",
         "playlist-read-private",
@@ -103,10 +108,21 @@ object SpotifyAuth {
     private val refreshMutex = Mutex()
 
     @Volatile private var prefs: SharedPreferences? = null
+    @Volatile private var setupPrefs: SharedPreferences? = null
+    @Volatile private var app: Context? = null
+    private var connectJob: Job? = null
 
-    /** In memory too, for the rare device whose Keystore can't open the encrypted store. */
-    @Volatile private var pendingVerifier: String? = null
-    @Volatile private var pendingState: String? = null
+    private val _clientId = MutableStateFlow("")
+
+    /** The Client ID the user registered; blank until the setup is done. */
+    val clientId: StateFlow<String> = _clientId.asStateFlow()
+
+    /**
+     * What the setup's Client ID field starts with: the saved one, or in a
+     * dev build the one baked in from local.properties (blank otherwise).
+     */
+    val prefillClientId: String
+        get() = _clientId.value.ifBlank { BuildConfig.SPOTIFY_CLIENT_ID_PREFILL.trim() }
 
     private val _session = MutableStateFlow<Session?>(null)
     val session: StateFlow<Session?> = _session.asStateFlow()
@@ -127,22 +143,34 @@ object SpotifyAuth {
      */
     val sessionEnded: Flow<Unit> = _sessionEnded.receiveAsFlow()
 
-    /** Whether this build was given a Client ID at all. */
-    val isConfigured: Boolean get() = BuildConfig.SPOTIFY_CLIENT_ID.isNotBlank()
+    /** Whether the user has given the app their Client ID. */
+    val isConfigured: Boolean get() = _clientId.value.isNotBlank()
 
     /**
-     * Opens the encrypted store, restores the saved session and starts the
-     * refresh timer. Called once from the Application, off the first frame's path.
+     * Reads the saved Client ID, opens the encrypted store, restores the
+     * saved session and starts the refresh timer. Called once from the
+     * Application, off the first frame's path.
      */
     fun init(context: Context) {
-        val app = context.applicationContext
+        val appContext = context.applicationContext
+        app = appContext
+        val setup = appContext.getSharedPreferences(SETUP_PREFS, Context.MODE_PRIVATE)
+        setupPrefs = setup
+        _clientId.value = setup.getString(KEY_CLIENT_ID, null).orEmpty()
         scope.launch {
-            val store = EncryptedPrefs.openSecure(app, PREFS)
+            val store = EncryptedPrefs.openSecure(appContext, PREFS)
             if (store == null) {
                 Log.w(TAG, "encrypted store unavailable; Spotify sign-in will not survive a restart")
             }
             prefs = store
-            _session.value = store?.let(::readSession)
+            val saved = store?.let(::readSession)
+            // A session from before the per-user setup was minted for the
+            // Client ID baked into that build: keep refreshing it with that one.
+            val baked = BuildConfig.SPOTIFY_CLIENT_ID_PREFILL.trim()
+            if (saved != null && _clientId.value.isBlank() && baked.isNotEmpty()) {
+                storeClientId(baked)
+            }
+            _session.value = saved?.takeIf { _clientId.value.isNotBlank() }
             if (_session.value != null && _session.value?.displayName == null) {
                 runCatching { loadProfile() }
             }
@@ -151,107 +179,56 @@ object SpotifyAuth {
     }
 
     /**
-     * The intent that starts Spotify's login, in the browser: Spotify's own
-     * accounts page, which sends the browser back to the redirect URI when
-     * done; [SpotifyRedirectActivity] catches that and calls
-     * [completeRedirect]. The Spotify app's single sign-on (what the Auth
-     * library's login activity tries first) is skipped on purpose: it answered
-     * AUTHENTICATION_SERVICE_UNAVAILABLE / _UNKNOWN_ERROR for this app, and the
-     * browser page shows Spotify's real error instead. A fresh PKCE pair and
-     * state are made for every attempt; the request URI still comes from the
-     * Auth library, so client ID, scopes and PKCE are built exactly as before.
+     * Saves [value] as the user's Client ID and signs in to the Web API with
+     * it: the browser opens Spotify's consent page and comes back over the
+     * loopback redirect. A different Client ID drops tokens issued for the
+     * old one, which only that app could refresh.
      */
-    fun loginIntent(activity: Activity): Intent {
-        val pkce = PKCEInformationFactory.create()
-        val state = UUID.randomUUID().toString()
-        pendingVerifier = pkce.verifier
-        pendingState = state
-        prefs?.edit()
-            ?.putString(KEY_PENDING_VERIFIER, pkce.verifier)
-            ?.putString(KEY_PENDING_STATE, state)
-            ?.apply()
-        val request = AuthorizationRequest.Builder(
-            BuildConfig.SPOTIFY_CLIENT_ID,
-            AuthorizationResponse.Type.CODE,
-            BuildConfig.SPOTIFY_REDIRECT_URI,
-        )
-            .setScopes(SCOPES)
-            .setState(state)
-            .setPkceInformation(pkce)
-            .build()
-        if (_status.value is Status.Failed) _status.value = Status.Idle
-        return Intent(Intent.ACTION_VIEW, request.toUri())
-            .addCategory(Intent.CATEGORY_BROWSABLE)
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-    }
-
-    /**
-     * The browser came back to the redirect URI ([uri] carries `code` and
-     * `state`, or `error`): checks the state, trades the code for tokens with
-     * the PKCE verifier saved by [loginIntent], then reads the profile.
-     */
-    fun completeRedirect(uri: Uri) {
-        scope.launch {
-            // A cold start through the redirect: let init() open the store
-            // that holds the pending verifier first.
-            withTimeoutOrNull(5_000) { while (prefs == null) delay(50) }
-            val error = uri.getQueryParameter("error")
-            val code = uri.getQueryParameter("code")
-            val verifier = pendingVerifier ?: prefs?.getString(KEY_PENDING_VERIFIER, null)
-            val expectedState = pendingState ?: prefs?.getString(KEY_PENDING_STATE, null)
-            clearPending()
-            when {
-                // Pressed Cancel on Spotify's page: nothing to report.
-                error == "access_denied" -> _status.value = Status.Idle
-                error != null -> _status.value = Status.Failed("Spotify sign-in failed: $error")
-                code.isNullOrBlank() || verifier == null ->
-                    _status.value = Status.Failed("Spotify sign-in didn't return a code. Try again.")
-                expectedState != null && uri.getQueryParameter("state") != expectedState ->
-                    _status.value = Status.Failed("Spotify sign-in answered a different request. Try again.")
-                else -> {
-                    _status.value = Status.Working
-                    try {
-                        exchangeCode(code, verifier)
-                        loadProfile()
-                        _status.value = Status.Idle
-                    } catch (e: Exception) {
-                        Log.w(TAG, "code exchange failed", e)
-                        _status.value = Status.Failed(e.message ?: "Couldn't finish signing in to Spotify.")
-                    }
-                }
+    fun connect(context: Context, value: String) {
+        val trimmed = value.trim()
+        if (trimmed.isEmpty()) return
+        if (connectJob?.isActive == true) return
+        val appContext = context.applicationContext
+        app = appContext
+        if (trimmed != _clientId.value) {
+            endWebSession()
+            storeClientId(trimmed)
+        }
+        _status.value = Status.Working
+        connectJob = scope.launch {
+            try {
+                val grant = SpotifyLoopback.authorize(
+                    appContext,
+                    clientId = trimmed,
+                    scopes = SCOPES,
+                    doneMessage = appContext.getString(R.string.spotify_browser_done),
+                    returnLabel = appContext.getString(R.string.spotify_browser_return),
+                    returnLink = SpotifyRedirectActivity.returnLink(appContext),
+                )
+                save(fromTokenResponse(SpotifyLoopback.exchange(grant), previous = null))
+                loadProfile()
+                _status.value = Status.Idle
+            } catch (e: SpotifyLoopback.Denied) {
+                _status.value = Status.Idle
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                _status.value = Status.Idle
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "Web API sign-in failed", e)
+                _status.value = Status.Failed(e.message ?: "Couldn't finish signing in to Spotify.")
             }
         }
     }
 
-    /** Handles what the login activity returned: trades the code for tokens, then reads the profile. */
-    suspend fun completeLogin(resultCode: Int, data: Intent?) {
-        val response = AuthorizationClient.getResponse(resultCode, data)
-        val verifier = pendingVerifier ?: prefs?.getString(KEY_PENDING_VERIFIER, null)
-        val expectedState = pendingState ?: prefs?.getString(KEY_PENDING_STATE, null)
-        clearPending()
-        when (response.type) {
-            AuthorizationResponse.Type.CODE -> {
-                val code = response.code
-                when {
-                    code.isNullOrBlank() || verifier == null ->
-                        _status.value = Status.Failed("Spotify sign-in didn't return a code. Try again.")
-                    expectedState != null && response.state != expectedState ->
-                        _status.value = Status.Failed("Spotify sign-in answered a different request. Try again.")
-                    else -> try {
-                        exchangeCode(code, verifier)
-                        loadProfile()
-                        _status.value = Status.Idle
-                    } catch (e: Exception) {
-                        Log.w(TAG, "code exchange failed", e)
-                        _status.value = Status.Failed(e.message ?: "Couldn't finish signing in to Spotify.")
-                    }
-                }
-            }
-            AuthorizationResponse.Type.ERROR ->
-                _status.value = Status.Failed("Spotify sign-in failed: ${response.error ?: "unknown error"}")
-            // Backed out of the login, or it closed without an answer: nothing to report.
-            else -> _status.value = Status.Idle
-        }
+    /** Forgets the Client ID (and the Web API session that needs it), so the setup starts over. */
+    fun forgetClientId() {
+        endWebSession()
+        storeClientId("")
+    }
+
+    private fun storeClientId(value: String) {
+        setupPrefs?.edit()?.putString(KEY_CLIENT_ID, value.ifEmpty { null })?.commit()
+        _clientId.value = value
     }
 
     /** A valid access token, refreshed first if it is close to expiring. Null when signed out. */
@@ -273,10 +250,22 @@ object SpotifyAuth {
         return _session.value?.accessToken?.takeIf { it != rejected }
     }
 
+    /**
+     * Signs out of Spotify entirely: the Web API session and the playback
+     * one ([SpotifyStreamingAuth], with the engine's own credential). The
+     * Client ID stays, so signing back in is one tap.
+     */
     fun signOut() {
-        _session.value = null
+        SpotifyLoopback.cancel()
+        connectJob?.cancel()
+        endWebSession()
         _status.value = Status.Idle
-        clearPending()
+        SpotifyStreamingAuth.signOut()
+    }
+
+    /** Drops the Web API tokens only. */
+    private fun endWebSession() {
+        _session.value = null
         prefs?.edit()?.clear()?.apply()
     }
 
@@ -303,22 +292,17 @@ object SpotifyAuth {
         // Another caller refreshed while this one waited for the lock.
         if (current.accessToken != stale.accessToken) return@withLock true
         val refreshToken = current.refreshToken
-        if (refreshToken.isNullOrBlank()) {
-            signOut()
+        if (refreshToken.isNullOrBlank() || _clientId.value.isBlank()) {
+            endWebSession()
             return@withLock true
         }
-        val body = FormBody.Builder()
-            .add("grant_type", "refresh_token")
-            .add("refresh_token", refreshToken)
-            .add("client_id", BuildConfig.SPOTIFY_CLIENT_ID)
-            .build()
         try {
-            val token = postToken(body)
+            val token = SpotifyLoopback.refresh(refreshToken, _clientId.value)
             save(fromTokenResponse(token, previous = current))
             true
-        } catch (e: TokenRejected) {
-            Log.w(TAG, "refresh token rejected (${e.message}); signing out")
-            signOut()
+        } catch (e: SpotifyLoopback.TokenRejected) {
+            Log.w(TAG, "refresh token rejected (${e.message}); signing out of the Web API")
+            endWebSession()
             _status.value = Status.Failed("Your Spotify session ended. Sign in again.")
             _sessionEnded.trySend(Unit)
             true
@@ -326,17 +310,6 @@ object SpotifyAuth {
             Log.w(TAG, "token refresh failed, will retry", e)
             false
         }
-    }
-
-    private suspend fun exchangeCode(code: String, verifier: String) {
-        val body = FormBody.Builder()
-            .add("grant_type", "authorization_code")
-            .add("code", code)
-            .add("redirect_uri", BuildConfig.SPOTIFY_REDIRECT_URI)
-            .add("client_id", BuildConfig.SPOTIFY_CLIENT_ID)
-            .add("code_verifier", verifier)
-            .build()
-        save(fromTokenResponse(postToken(body), previous = null))
     }
 
     /** Reads `GET /v1/me` for the name the account page shows. */
@@ -358,23 +331,6 @@ object SpotifyAuth {
         _session.value?.let { save(it.copy(displayName = name, userId = id)) }
     }
 
-    private class TokenRejected(message: String) : IOException(message)
-
-    private suspend fun postToken(body: FormBody): JsonObject = withContext(Dispatchers.IO) {
-        val request = Request.Builder().url(TOKEN_URL).post(body).build()
-        Http.client.newCall(request).execute().use { response ->
-            val text = response.body?.string().orEmpty()
-            val parsed = runCatching { json.parseToJsonElement(text).jsonObject }.getOrNull()
-            if (!response.isSuccessful) {
-                val (message, revoked) = SpotifyTokens.failure(response.code, parsed)
-                // invalid_grant: the code or refresh token is no longer any good.
-                if (revoked) throw TokenRejected(message)
-                throw IOException("Spotify token request failed: $message")
-            }
-            parsed ?: throw IOException("Spotify token response was not JSON")
-        }
-    }
-
     private fun fromTokenResponse(token: JsonObject, previous: Session?): Session =
         SpotifyTokens.session(token, previous, System.currentTimeMillis())
 
@@ -387,7 +343,9 @@ object SpotifyAuth {
             ?.putString(KEY_SCOPE, session.scope)
             ?.putString(KEY_DISPLAY_NAME, session.displayName)
             ?.putString(KEY_USER_ID, session.userId)
-            ?.apply()
+            // commit(), not apply(): Spotify may retire the old refresh token
+            // as it issues this one, so the copy on disk must land.
+            ?.commit()
         _session.value = session
     }
 
@@ -402,12 +360,6 @@ object SpotifyAuth {
             userId = store.getString(KEY_USER_ID, null),
             issuedAtMs = store.getLong(KEY_ISSUED_AT, 0L),
         )
-    }
-
-    private fun clearPending() {
-        pendingVerifier = null
-        pendingState = null
-        prefs?.edit()?.remove(KEY_PENDING_VERIFIER)?.remove(KEY_PENDING_STATE)?.apply()
     }
 
     private fun JsonObject.string(key: String): String? =

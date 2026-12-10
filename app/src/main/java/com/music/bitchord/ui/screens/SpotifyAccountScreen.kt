@@ -1,11 +1,5 @@
 package com.music.bitchord.ui.screens
 
-import android.app.Activity
-import android.content.Context
-import android.content.ContextWrapper
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -17,7 +11,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.material3.Button
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -25,26 +20,41 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.music.bitchord.R
 import com.music.bitchord.auth.SpotifyAuth
+import com.music.bitchord.auth.SpotifyStreamingAuth
 import com.music.bitchord.sharedui.resources.Res
 import com.music.bitchord.sharedui.resources.spotify_logo
-import kotlinx.coroutines.launch
+import com.music.bitchord.ui.components.PillTextField
+import com.music.bitchord.ui.icons.SfIcons
 import org.jetbrains.compose.resources.painterResource
 
 /**
- * The Spotify account page: sign in with the official Auth library, then the
- * signed-in account's display name and the way out. Built from the same
- * header, text styles and buttons as [SpotifyLibraryScreen], which this page
- * replaces at [com.music.bitchord.ui.navigation.AppRoute.Spotify].
+ * The Spotify account page, and the guided first-run setup behind it.
+ *
+ * Signed in (the Web API with the user's own Client ID, and playback as
+ * librespot's client): the account's name and the way out, as before.
+ *
+ * Otherwise the three steps Square's onboarding walks through, drawn with
+ * BitChord's own pieces (the settings cards, the Wear OS install page's
+ * numbered steps, field and button): register a developer app with the
+ * loopback Redirect URI, paste its Client ID and confirm in the browser, then
+ * sign in once more for playback.
  */
 @Composable
 fun SpotifyAccountScreen(
@@ -53,12 +63,19 @@ fun SpotifyAccountScreen(
 ) {
     val session by SpotifyAuth.session.collectAsStateWithLifecycle()
     val status by SpotifyAuth.status.collectAsStateWithLifecycle()
+    val streamingSignedIn by SpotifyStreamingAuth.signedIn.collectAsStateWithLifecycle()
+    val streamingStatus by SpotifyStreamingAuth.status.collectAsStateWithLifecycle()
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    val login = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
-        scope.launch { SpotifyAuth.completeLogin(result.resultCode, result.data) }
-    }
+    val uriHandler = LocalUriHandler.current
+    val clipboard = LocalClipboardManager.current
+    var clientIdInput by rememberSaveable { mutableStateOf(SpotifyAuth.prefillClientId) }
     val signedIn = session
+    val working = status == SpotifyAuth.Status.Working || streamingStatus == SpotifyAuth.Status.Working
+    val connect: () -> Unit = {
+        if (clientIdInput.isNotBlank() && status != SpotifyAuth.Status.Working) {
+            SpotifyAuth.connect(context, clientIdInput)
+        }
+    }
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
@@ -83,7 +100,7 @@ fun SpotifyAccountScreen(
                 )
             }
         }
-        if (signedIn != null) {
+        if (signedIn != null && streamingSignedIn) {
             item {
                 Column(Modifier.padding(horizontal = 20.dp)) {
                     Text(
@@ -106,39 +123,151 @@ fun SpotifyAccountScreen(
             }
         } else {
             item {
-                Column(Modifier.padding(horizontal = 20.dp)) {
-                    Text(
-                        text = stringResource(
-                            if (SpotifyAuth.isConfigured) R.string.spotify_account_subtitle
-                            else R.string.spotify_not_configured,
-                        ),
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Spacer(Modifier.height(16.dp))
-                    Button(
-                        enabled = SpotifyAuth.isConfigured && status != SpotifyAuth.Status.Working,
-                        onClick = {
-                            context.findActivity()?.let { activity ->
-                                // Opens Spotify's page in the browser; the redirect
-                                // comes back through SpotifyRedirectActivity.
-                                activity.startActivity(SpotifyAuth.loginIntent(activity))
-                            }
-                        },
+                Text(
+                    text = stringResource(R.string.spotify_setup_intro),
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 20.dp),
+                )
+            }
+            if (signedIn == null) {
+                // Step 1: the developer app, with the exact strings to type made copyable.
+                item {
+                    SettingsGroup(
+                        header = stringResource(R.string.spotify_setup_app_header),
+                        footer = stringResource(R.string.spotify_setup_secret_note),
                     ) {
-                        Text(stringResource(R.string.spotify_sign_in))
+                        SettingsRow(
+                            icon = SfIcons.Language,
+                            title = stringResource(R.string.spotify_setup_open_dashboard),
+                            subtitle = stringResource(R.string.spotify_setup_dashboard_host),
+                            onClick = { runCatching { uriHandler.openUri(SpotifyAuth.DASHBOARD_URL) } },
+                        )
+                        RowDivider()
+                        Column(Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
+                            SetupStep(1, stringResource(R.string.spotify_setup_step_login))
+                            Spacer(Modifier.height(12.dp))
+                            SetupStep(2, stringResource(R.string.spotify_setup_step_create))
+                            Spacer(Modifier.height(12.dp))
+                            SetupStep(3, stringResource(R.string.spotify_setup_step_names))
+                            Spacer(Modifier.height(12.dp))
+                            SetupStep(4, stringResource(R.string.spotify_setup_step_redirect))
+                            Spacer(Modifier.height(12.dp))
+                            SetupStep(5, stringResource(R.string.spotify_setup_step_api))
+                            Spacer(Modifier.height(12.dp))
+                            SetupStep(6, stringResource(R.string.spotify_setup_step_save))
+                            Spacer(Modifier.height(12.dp))
+                            SetupStep(7, stringResource(R.string.spotify_setup_step_client_id))
+                        }
+                        RowDivider()
+                        SettingsRow(
+                            icon = SfIcons.ContentCopy,
+                            title = SpotifyAuth.REDIRECT_URI,
+                            subtitle = stringResource(R.string.spotify_setup_redirect_label),
+                            trailing = {
+                                SetupActionPill(stringResource(R.string.spotify_setup_copy)) {
+                                    clipboard.setText(AnnotatedString(SpotifyAuth.REDIRECT_URI))
+                                }
+                            },
+                        )
+                    }
+                }
+                // Then the Client ID and Spotify's consent page in the browser,
+                // laid out as the Wear OS install page lays out its code field.
+                item {
+                    Column(Modifier.padding(start = 20.dp, end = 20.dp, top = 22.dp)) {
+                        PillTextField(
+                            value = clientIdInput,
+                            onValueChange = { typed -> clientIdInput = typed.trim() },
+                            placeholder = stringResource(R.string.spotify_setup_client_id_hint),
+                            enabled = status != SpotifyAuth.Status.Working,
+                            container = MaterialTheme.colorScheme.surfaceVariant,
+                            keyboardOptions = KeyboardOptions(
+                                keyboardType = KeyboardType.Ascii,
+                                autoCorrectEnabled = false,
+                                imeAction = ImeAction.Done,
+                            ),
+                            keyboardActions = KeyboardActions(onDone = { connect() }),
+                        )
+                        Spacer(Modifier.height(16.dp))
+                        PrimaryButton(
+                            text = stringResource(R.string.spotify_setup_connect),
+                            enabled = clientIdInput.isNotBlank() && status != SpotifyAuth.Status.Working,
+                            onClick = connect,
+                        )
+                        Text(
+                            text = stringResource(R.string.spotify_setup_connect_note),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(start = 4.dp, end = 4.dp, top = 8.dp),
+                        )
+                    }
+                }
+            } else {
+                // Step 1 done: the Client ID in use, and a way to swap it.
+                item {
+                    SettingsGroup(header = stringResource(R.string.spotify_setup_app_header)) {
+                        SettingsRow(
+                            icon = SfIcons.Key,
+                            title = stringResource(R.string.spotify_setup_client_id_linked),
+                            subtitle = signedIn.displayName ?: maskClientId(SpotifyAuth.clientId.value),
+                            trailing = {
+                                SetupActionPill(stringResource(R.string.spotify_setup_change)) {
+                                    SpotifyAuth.forgetClientId()
+                                    clientIdInput = SpotifyAuth.prefillClientId
+                                }
+                            },
+                        )
+                    }
+                }
+            }
+            // Step 2: the sign-in librespot plays with.
+            item {
+                SettingsGroup(
+                    header = stringResource(R.string.spotify_setup_playback_header),
+                    footer = stringResource(R.string.spotify_setup_playback_body),
+                ) {
+                    if (streamingSignedIn) {
+                        SettingsRow(
+                            iconPainter = painterResource(Res.drawable.spotify_logo),
+                            title = stringResource(R.string.spotify_setup_playback_done),
+                            trailing = {
+                                Icon(
+                                    SfIcons.Check,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            },
+                        )
+                    } else {
+                        SettingsRow(
+                            iconPainter = painterResource(Res.drawable.spotify_logo),
+                            title = stringResource(R.string.spotify_setup_playback_button),
+                            enabled = !working,
+                            onClick = { SpotifyStreamingAuth.signIn(context) },
+                        )
                     }
                 }
             }
         }
-        if (status == SpotifyAuth.Status.Working && signedIn == null) {
+        if (working) {
             item {
-                Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
+                Column(
+                    Modifier.fillMaxWidth().padding(32.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
                     CircularProgressIndicator()
+                    Spacer(Modifier.height(12.dp))
+                    Text(
+                        text = stringResource(R.string.spotify_setup_waiting),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
             }
         }
-        (status as? SpotifyAuth.Status.Failed)?.let { failed ->
+        listOf(status, streamingStatus).filterIsInstance<SpotifyAuth.Status.Failed>().forEach { failed ->
             item {
                 Text(
                     text = failed.message,
@@ -147,11 +276,10 @@ fun SpotifyAccountScreen(
                 )
             }
         }
+        item { Spacer(Modifier.height(24.dp)) }
     }
 }
 
-private tailrec fun Context.findActivity(): Activity? = when (this) {
-    is Activity -> this
-    is ContextWrapper -> baseContext.findActivity()
-    else -> null
-}
+/** Enough of a Client ID to recognise it, not to copy it. */
+private fun maskClientId(id: String): String =
+    if (id.length <= 8) id else id.take(4) + "…" + id.takeLast(4)

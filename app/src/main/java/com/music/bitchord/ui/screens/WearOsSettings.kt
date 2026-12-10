@@ -344,3 +344,13 @@ internal fun PrimaryButton(text: String, enabled: Boolean, onClick: () -> Unit) 
         )
     }
 }
+
+/**
+ * This page's numbered step and trailing capsule, shared with the Spotify
+ * Client ID setup ([SpotifyAccountScreen]) so its guide is drawn the same way.
+ */
+@Composable
+internal fun SetupStep(number: Int, text: String) = Step(number, text)
+
+@Composable
+internal fun SetupActionPill(text: String, onClick: () -> Unit) = ActionPill(text, onClick)

@@ -11,9 +11,13 @@ client with BitChord's screens that plays the audio itself, the way the
 open-source app Square does (github.com/Lelonio/Square, GPL-3.0; a read-only
 clone sits next to this repo in `../Square`).
 
-- Login: in the browser (`auth/SpotifyAuth.kt`, `SpotifyRedirectActivity`).
-  Each user pastes their **own** Spotify Client ID in a guided first-run
-  setup (Spotify caps each developer app at 5 users).
+- Login: in the browser, PKCE over the loopback redirect
+  `http://127.0.0.1:5588/login` (`auth/SpotifyLoopback.kt`, after Square).
+  Two sign-ins: the Web API with the user's **own** Client ID, pasted in the
+  guided setup on the Spotify page (`auth/SpotifyAuth.kt`,
+  `ui/screens/SpotifyAccountScreen.kt`; Spotify caps each developer app at 5
+  users), and playback as librespot's client (`auth/SpotifyStreamingAuth.kt`).
+  No Client ID is baked into the app; a dev build may only prefill the setup.
 - Browsing: Spotify Web API.
 - Playback: librespot, in the Rust core under `native/` (ported from Square's
   `native/`, librespot 0.8 with Square's patches in `native/vendor/`), loaded
@@ -48,7 +52,8 @@ clone sits next to this repo in `../Square`).
   the gap. If a change seems to need a visual change, stop and ask the owner.
 - **Never commit the Spotify Client ID**, tokens, keystores or
   `local.properties`. CI writes `local.properties` from GitHub secrets
-  (`SPOTIFY_CLIENT_ID`, `SPOTIFY_REDIRECT_URI`, `DEBUG_KEYSTORE_B64`).
+  (`SPOTIFY_CLIENT_ID`, only a prefill for the dev build's setup;
+  `DEBUG_KEYSTORE_B64`).
 - **No local builds.** There is no JDK, Gradle, Android SDK, NDK, Rust
   toolchain or adb on the dev machine; do not install them and do not run
   `./gradlew` or `cargo`. Every build runs in

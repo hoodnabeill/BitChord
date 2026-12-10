@@ -858,6 +858,19 @@ private fun BitChordApp(
     // (the gesture or the bar's button alike) undoes exactly that.
     val navigator = viewModel.navigator
     val detailStack by viewModel.detailStack.collectAsStateWithLifecycle()
+    // First run of BitChord Spot: the Spotify setup (the user's own Client ID,
+    // then the sign-ins) opens as soon as the welcome is done, and once on any
+    // launch where no Client ID was ever given. Back leaves it; Settings >
+    // Account & integrations > Spotify reaches it again.
+    var spotifySetupOffered by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(onboardingComplete) {
+        if (onboardingComplete && !spotifySetupOffered &&
+            !SpotifyAuth.isConfigured && SpotifyAuth.session.value == null
+        ) {
+            spotifySetupOffered = true
+            navigator.push(AppRoute.Spotify)
+        }
+    }
     val topEntry = navigator.visibleEntry(detailStack.size)
     // An artist's open shelf is drawn by the artist page itself, so it is not a
     // route the page area switches to — only the shelf the page is showing.
@@ -5816,7 +5829,9 @@ private fun BitChordApp(
             ) { it },
         ) {
             OnboardingScreen(
-                signedIn = signedIn,
+                // BitChord Spot signs in to Spotify, not YouTube: the welcome
+                // ends after its first page and the Spotify setup opens.
+                signedIn = true,
                 initialName = remember {
                     ListenTogether.nickname().ifBlank { account?.name.orEmpty() }
                 },
