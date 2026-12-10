@@ -42,9 +42,14 @@ internal object SpotifyRetry {
                 if (seconds > MAX_RETRY_AFTER_S) null else seconds.coerceAtLeast(1L) * 1000L
             }
         }
-        500, 502, 503, 504 -> if (attempt >= MAX_SERVER_RETRIES) null else SERVER_RETRY_MS
+        in SERVER_RETRY_CODES -> if (attempt >= MAX_SERVER_RETRIES) null else SERVER_RETRY_MS
         else -> null
     }
+
+    /** Whether an answer of [code] is one [delayMs] may send again (rate limited, or a passing server error). */
+    fun isRetryable(code: Int): Boolean = code == 429 || code in SERVER_RETRY_CODES
+
+    private val SERVER_RETRY_CODES = setOf(500, 502, 503, 504)
 
     /**
      * `Retry-After` in seconds: either a number of seconds or an HTTP date

@@ -168,6 +168,13 @@ object SpotifyPlayback : PlaybackController {
     private var anchorPlaying = false
     private var anchorSpeed = 1f
 
+    /**
+     * Where the track on screen had got to, kept apart from the anchor: the
+     * anchor follows every report, including Spotify coming back with nothing
+     * loaded at 0, while this is what Play returns to (see [replayShown]).
+     */
+    private var keptPositionMs = 0L
+
     init {
         scope.launch { SpotifyRemote.playerState.collect { onRemoteState(it) } }
     }
@@ -214,11 +221,17 @@ object SpotifyPlayback : PlaybackController {
     private suspend fun replayShown() {
         val shown = _state.value.song ?: return
         if (!shown.videoId.startsWith(SpotifyIds.TRACK)) return
-        val at = anchorPositionMs
+        // Read before playList, which starts the playhead again at 0.
+        val at = keptPositionMs
         val index = list.indexOfFirst { it.videoId == shown.videoId }
-        Log.d(TAG, "Spotify has nothing loaded; playing ${shown.videoId} again")
+        Log.d(TAG, "Spotify has nothing loaded; playing ${shown.videoId} again from ${at}ms")
         if (index >= 0) playList(list, index, contextUri) else playList(listOf(shown), 0, contextUri = null)
-        if (at > RESTART_THRESHOLD_MS && SpotifyRemote.playerState.value?.track?.uri == shown.videoId) seekTo(at)
+        if (at <= RESTART_THRESHOLD_MS) return
+        val request = requestGeneration
+        val landed = withTimeoutOrNull(LANDING_TIMEOUT_MS) {
+            SpotifyRemote.playerState.first { it?.track?.uri == shown.videoId }
+        }
+        if (landed != null && request == requestGeneration) seekTo(at)
     }
 
     override fun pause() = command { it.playerApi.pause() }
@@ -249,6 +262,7 @@ object SpotifyPlayback : PlaybackController {
         val target = positionMs.coerceAtLeast(0L)
         position.seeks++
         anchorPositionMs = target
+        keptPositionMs = target
         anchorNanos = System.nanoTime()
         position.report(target, isPlaying = anchorPlaying)
         command { it.playerApi.seekTo(target) }
@@ -348,6 +362,7 @@ object SpotifyPlayback : PlaybackController {
         spotifyQueueFor = null
         position.seeks++
         anchorPositionMs = 0L
+        keptPositionMs = 0L
         anchorNanos = System.nanoTime()
         position.report(0L, isPlaying = false)
         publish()
@@ -547,17 +562,14 @@ object SpotifyPlayback : PlaybackController {
     // ---- Player state -------------------------------------------------------
 
     private fun onRemoteState(state: RemotePlayerState?) {
-        remoteState = state
-        if (state == null) {
-            // Disconnected: keep showing what was playing, stopped.
-            anchorPlaying = false
-            position.report(anchorPositionMs, isPlaying = false)
-            publish()
+        val now = System.nanoTime()
+        if (state == null || state.track == null) {
+            onNothingLoaded(state, now)
             return
         }
+        remoteState = state
         val track = state.track
         val uri = track?.uri
-        val now = System.nanoTime()
         val trackChanged = uri != lastTrackUri
         val reported = state.playbackPosition.coerceAtLeast(0L)
         if (trackChanged || abs(extrapolatedPosition(now) - reported) > SEEK_THRESHOLD_MS) position.seeks++
@@ -604,7 +616,35 @@ object SpotifyPlayback : PlaybackController {
         }
         if (track != null && uri != null && (shuffling || indexInList(track) < 0)) refreshSpotifyQueue(uri)
         if (track != null) ensureArtwork(track)
+        keptPositionMs = if (pendingUri != null) 0L else reported
         position.report(if (pendingUri != null) 0L else reported, isPlaying = anchorPlaying)
+        publish()
+    }
+
+    /**
+     * The link dropped ([state] null), or Spotify reported a player with no
+     * track (it was killed, or swiped away and started again, and the link
+     * came back empty). The last track stays on screen, stopped where it got
+     * to, so the mini player stays and Play brings it back from there (see
+     * [play] and [replayShown]); Spotify's 0 is not taken as its playhead.
+     */
+    private fun onNothingLoaded(state: RemotePlayerState?, now: Long) {
+        // Frozen where the playhead had got to, if a track was playing until now.
+        if (remoteState?.track != null && pendingUri == null) keptPositionMs = extrapolatedPosition(now)
+        remoteState = state
+        if (state != null) lastTrackUri = null
+        if (pendingUri != null && System.currentTimeMillis() - pendingSinceMs > PENDING_TIMEOUT_MS) pendingUri = null
+        if (pendingUri == null) anchorPositionMs = keptPositionMs
+        anchorNanos = now
+        anchorPlaying = false
+        if (state != null) {
+            val shuffling = state.playbackOptions?.isShuffling == true
+            if (shuffling != _shuffling.value) {
+                _shuffling.value = shuffling
+                spotifyQueueFor = null
+            }
+        }
+        position.report(if (pendingUri != null) 0L else keptPositionMs, isPlaying = false)
         publish()
     }
 
@@ -628,10 +668,11 @@ object SpotifyPlayback : PlaybackController {
         val state = remoteState
         val track = state?.track
         val pendingSong = pendingUri?.let { uri -> list.firstOrNull { it.videoId == uri } }
-        // Disconnected (the Spotify app was killed or the link dropped): keep
-        // showing the last track, stopped, so the mini player stays and Play
-        // can bring it back (see [play]).
-        val kept = if (state == null) _state.value.song else null
+        // Disconnected, or reconnected with nothing loaded (the Spotify app
+        // was killed or the link dropped): keep showing the last track,
+        // stopped, so the mini player stays and Play can bring it back (see
+        // [play] and [onNothingLoaded]).
+        val kept = if (track == null) _state.value.song else null
         val song = pendingSong ?: track?.let(::songFor) ?: kept
         val onList = song != null && listIndex in list.indices &&
             list[listIndex].videoId == song.videoId

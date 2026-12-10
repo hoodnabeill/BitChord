@@ -46,7 +46,7 @@ and Home reloads from Spotify. If a YouTube Home ever flashes, that is why.
 | # | Do this | Expect | Phone |
 |---|---|---|---|
 | 2.1 | Leave the app open (or in the background) for more than an hour, then browse. | Pages load; no sign-in prompt. The token was refreshed 5 minutes before expiry, or on the first request after the phone slept. | yes |
-| 2.2 | Revoke the app at spotify.com/account/apps, then open BitChord (or wait for the next refresh). | Notice above the mini player: "Your Spotify session ended. Sign in to Spotify again." Catalogue falls back to YouTube Music, the Spotify page offers sign-in again. | yes |
+| 2.2 | Revoke the app at spotify.com/account/apps, then open BitChord (or wait for the next refresh). | Notice above the mini player: "Your Spotify session ended. Sign in to Spotify again." (also when the revocation is found while the app is still starting) Catalogue falls back to YouTube Music, the Spotify page offers sign-in again. | yes |
 | 2.3 | Turn on airplane mode for a while past the token's expiry, then turn it off. | Pages show "No internet connection" while offline; after reconnecting the next request refreshes the token and loads. No sign-out. | yes |
 | 2.4 | Refresh timing, short-lived tokens, rotated refresh tokens, `invalid_grant` vs other failures. | Unit tests `SpotifyTokensTest`. | no |
 
@@ -87,7 +87,7 @@ Every one of these goes through `MainActivity.playFrom` / `play` /
 | 4.7 | History page: tap a track. | Plays from the recently played list. | yes |
 | 4.8 | Page **Play** and **Shuffle** buttons. | Shuffle turns Spotify's shuffle on before the list starts; Play turns it off. | yes |
 | 4.9 | Spotify Free account. | Notice: "Spotify couldn't play that. Playing on demand needs Spotify Premium." Nothing crashes. | yes |
-| 4.10 | Like heart in the player / song menu. | Heart fills and the track shows up in Liked Songs in Spotify. Un-like removes it and drops the row from an open Liked Songs page. If Spotify refuses, the heart goes back. | yes |
+| 4.10 | Like heart in the player / song menu. | Heart fills and the track shows up in Liked Songs in Spotify. Un-like removes it and drops the row from an open Liked Songs page. A 429 waits out `Retry-After` first; if Spotify still refuses, the heart goes back. | yes |
 | 4.11 | Web API objects to BitChord's models (tracks, albums, playlist `item`/`track` entries, nulls, local files, episodes, search, queue). | Unit tests `SpotifyMappersTest`. | no |
 
 Fixed in this pass:
@@ -125,7 +125,7 @@ foreground), `SpotifyRemote`, `PlaybackService.onUpdateNotification`.
 
 | # | Do this | Expect | Phone |
 |---|---|---|---|
-| 7.1 | With BitChord open and music playing, swipe the Spotify app away (or force-stop it). | Mini player keeps the last track, paused. BitChord reconnects within a few seconds (back-off 2 s, 4 s, ... up to 60 s), which starts the Spotify app again. | yes |
+| 7.1 | With BitChord open and music playing, swipe the Spotify app away (or force-stop it). | Mini player keeps the last track, paused at the point it reached, also after Spotify reconnects with nothing loaded. BitChord reconnects within a few seconds (back-off 2 s, 4 s, ... up to 60 s), which starts the Spotify app again. | yes |
 | 7.2 | Then tap Play. | If Spotify came back with the track loaded, it resumes. If it came back empty, BitChord plays the same track again (in its album / list) and seeks back to where it stopped. | yes |
 | 7.3 | With BitChord in the background, swipe Spotify away. | Spotify stays closed. BitChord does not start it again until you open BitChord or press a control. | yes |
 | 7.4 | Uninstall the Spotify app, open BitChord. | Notice: the Spotify app is missing. Reinstall it, come back to BitChord: it connects without restarting BitChord. | yes |

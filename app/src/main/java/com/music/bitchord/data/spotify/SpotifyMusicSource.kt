@@ -24,6 +24,7 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import retrofit2.HttpException
+import retrofit2.Response
 import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
 import com.music.bitchord.data.DebugLog as Log
@@ -444,11 +445,11 @@ object SpotifyMusicSource : MusicSource {
      */
     suspend fun setLiked(trackUri: String, liked: Boolean): Result<Unit> = call("like") {
         val id = SpotifyIds.idOf(trackUri, SpotifyIds.TRACK) ?: throw IOException("This song isn't on Spotify.")
-        val current = req { if (liked) saveToLibrary(trackUri) else removeFromLibrary(trackUri) }
+        val current = reqResponse { if (liked) saveToLibrary(trackUri) else removeFromLibrary(trackUri) }
         if (current.isSuccessful) return@call
         if (current.code() !in setOf(403, 404, 405)) throw HttpException(current)
         Log.d(TAG, "me/library answered ${current.code()}; using me/tracks")
-        val older = req { if (liked) saveTracks(id) else removeTracks(id) }
+        val older = reqResponse { if (liked) saveTracks(id) else removeTracks(id) }
         if (!older.isSuccessful) throw HttpException(older)
     }
 
@@ -484,6 +485,16 @@ object SpotifyMusicSource : MusicSource {
                 delay(wait)
             }
         }
+    }
+
+    /**
+     * [req] for an endpoint answered as a bare [Response] (no body to read),
+     * which Retrofit returns without throwing: a 429 or a passing server error
+     * is thrown here so [req] waits out its `Retry-After` and sends it again.
+     * Any other answer is returned for the caller to read.
+     */
+    private suspend fun <T> reqResponse(block: suspend SpotifyWebApi.() -> Response<T>): Response<T> = req {
+        block().also { if (SpotifyRetry.isRetryable(it.code())) throw HttpException(it) }
     }
 
     /** Runs [block] for a part of a page that may fail on its own without failing the page. */

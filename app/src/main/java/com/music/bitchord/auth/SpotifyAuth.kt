@@ -15,13 +15,13 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.SharedFlow
-import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -112,14 +112,18 @@ object SpotifyAuth {
     private val _status = MutableStateFlow<Status>(Status.Idle)
     val status: StateFlow<Status> = _status.asStateFlow()
 
-    private val _sessionEnded = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+    /**
+     * Held until someone collects it: a revocation found during a cold start,
+     * before the activity's screen collects [sessionEnded], is still shown.
+     */
+    private val _sessionEnded = Channel<Unit>(Channel.CONFLATED)
 
     /**
      * Emits when Spotify revoked the session on its own (the refresh token
      * stopped working), as opposed to the user signing out, so the app can
-     * say why it is suddenly signed out.
+     * say why it is suddenly signed out. Each event is delivered once.
      */
-    val sessionEnded: SharedFlow<Unit> = _sessionEnded.asSharedFlow()
+    val sessionEnded: Flow<Unit> = _sessionEnded.receiveAsFlow()
 
     /** Whether this build was given a Client ID at all. */
     val isConfigured: Boolean get() = BuildConfig.SPOTIFY_CLIENT_ID.isNotBlank()
@@ -268,7 +272,7 @@ object SpotifyAuth {
             Log.w(TAG, "refresh token rejected (${e.message}); signing out")
             signOut()
             _status.value = Status.Failed("Your Spotify session ended. Sign in again.")
-            _sessionEnded.tryEmit(Unit)
+            _sessionEnded.trySend(Unit)
             true
         } catch (e: Exception) {
             Log.w(TAG, "token refresh failed, will retry", e)

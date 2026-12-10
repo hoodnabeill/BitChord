@@ -87,4 +87,15 @@ class SpotifyRetryTest {
         assertFalse(SpotifyRetry.isNetworkFailure(IllegalStateException("bug")))
         assertFalse(SpotifyRetry.isNetworkFailure(SpotifyHttp.NotSignedIn()))
     }
+
+    @Test
+    fun `bare responses are retried only when delayMs would retry them`() {
+        // Likes come back as Response<Unit>, which Retrofit doesn't throw on;
+        // SpotifyMusicSource.reqResponse throws exactly these so Retry-After is honoured.
+        for (code in listOf(429, 500, 502, 503, 504)) assertTrue("$code", SpotifyRetry.isRetryable(code))
+        for (code in listOf(200, 201, 204, 400, 401, 403, 404, 405, 501)) assertFalse("$code", SpotifyRetry.isRetryable(code))
+        for (code in 100..599) {
+            assertEquals("$code", SpotifyRetry.isRetryable(code), SpotifyRetry.delayMs(code, "1", attempt = 0, nowMs = now) != null)
+        }
+    }
 }
