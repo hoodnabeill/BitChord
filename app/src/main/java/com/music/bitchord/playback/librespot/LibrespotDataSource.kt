@@ -131,7 +131,7 @@ class LibrespotDataSource(context: Context) : BaseDataSource(/* isNetwork = */ t
             return LibrespotPcm.awaitStart(id, START_TIMEOUT_MS)
         } catch (unavailable: LibrespotPcm.Unavailable) {
             finishRead()
-            LibrespotSession.say(R.string.spotify_track_unavailable)
+            LibrespotSession.say(R.string.spotify_song_not_playable)
             throw com.music.bitchord.data.innertube.StreamResolver.PermanentlyUnplayableException(
                 unavailable.message ?: "Spotify can't play $trackUri",
             )
