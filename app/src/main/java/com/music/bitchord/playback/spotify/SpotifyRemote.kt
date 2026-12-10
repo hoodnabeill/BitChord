@@ -3,6 +3,8 @@ package com.music.bitchord.playback.spotify
 import android.app.Activity
 import android.content.Context
 import androidx.annotation.StringRes
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.ProcessLifecycleOwner
 import com.music.bitchord.BuildConfig
 import com.music.bitchord.R
 import com.music.bitchord.data.DebugLog as Log
@@ -36,8 +38,11 @@ import kotlinx.coroutines.withTimeoutOrNull
  * The Spotify app plays the audio; this only holds the IPC link to it and
  * mirrors its player state into [playerState]. The link is opened when the
  * app starts ([start]), opened again whenever it drops (Spotify killed,
- * updated, logged out) with a growing back-off, and closed on sign-out
- * ([stop]). A missing Spotify app is a state of its own, [Connection.NotInstalled],
+ * updated, logged out) with a growing back-off while BitChord is on screen,
+ * and closed on sign-out ([stop]). In the background a dropped link is left
+ * down: reconnecting would start the Spotify app again behind the listener's
+ * back (after they swiped it away, say). The next command, or BitChord coming
+ * back to the foreground, connects again. A missing Spotify app is a state of its own, [Connection.NotInstalled],
  * so the UI can say so instead of retrying forever.
  *
  * Everything here runs on the main thread, where App Remote delivers its
@@ -208,11 +213,18 @@ object SpotifyRemote {
         retryJob = scope.launch {
             delay(wait)
             val context = appContext ?: return@launch
+            // Left for [start] to pick up when the app comes back.
+            if (!appOnScreen()) return@launch
             if (wanted && remote == null && _connection.value != Connection.Connecting) {
                 connect(context, interactive = false)
             }
         }
     }
+
+    /** Whether any BitChord activity is started; true if the process lifecycle can't be read. */
+    private fun appOnScreen(): Boolean = runCatching {
+        ProcessLifecycleOwner.get().lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
+    }.getOrDefault(true)
 
     private fun dropLink() {
         subscription?.cancel()

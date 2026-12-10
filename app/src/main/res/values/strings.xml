@@ -1508,6 +1508,7 @@
     <string name="spotify_app_outdated">Update the Spotify app to play from BitChord.</string>
     <string name="spotify_app_offline">Spotify is offline. Connect to the internet and try again.</string>
     <string name="spotify_app_unreachable">Couldn\'t reach the Spotify app. Open it once, then try again.</string>
+    <string name="spotify_session_ended">Your Spotify session ended. Sign in to Spotify again.</string>
     <string name="spotify_play_failed">Spotify couldn\'t play that. Playing on demand needs Spotify Premium.</string>
     <string name="spotify_queue_read_only">Spotify doesn\'t let other apps change its queue. Add songs with Add to queue instead.</string>
 </resources>

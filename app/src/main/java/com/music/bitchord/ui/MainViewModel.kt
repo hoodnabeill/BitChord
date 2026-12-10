@@ -740,6 +740,20 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val previous = likeStatusOf(videoId)
         if (previous == status) return
         LikeState.set(videoId, status)
+        if (SpotifyMusicSource.isActive) {
+            // Spotify has a heart and no thumb-down: liked saves the track to
+            // Liked Songs, anything else takes it out.
+            viewModelScope.launch {
+                SpotifyMusicSource.setLiked(videoId, liked = status == LikeStatus.LIKE).fold(
+                    onSuccess = {
+                        libraryStale = true
+                        if (status != LikeStatus.LIKE) dropFromLikedLists(videoId)
+                    },
+                    onFailure = { LikeState.set(videoId, previous) },
+                )
+            }
+            return
+        }
         viewModelScope.launch {
             YtMusicRepository.rate(videoId, status).fold(
                 onSuccess = {
@@ -807,7 +821,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
         _detailStack.value = _detailStack.value.map { page ->
             val songs = (page.songs as? UiState.Success)?.data
-            if (page.browseId != YtMusicRepository.LIKED_MUSIC || songs == null) {
+            val likedPage = page.browseId == YtMusicRepository.LIKED_MUSIC ||
+                page.browseId == com.music.bitchord.data.spotify.SpotifyIds.LIKED_SONGS
+            if (!likedPage || songs == null) {
                 page
             } else {
                 page.copy(songs = UiState.Success(songs.filterNot { it.videoId == videoId }))

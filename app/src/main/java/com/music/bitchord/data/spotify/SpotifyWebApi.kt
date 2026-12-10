@@ -4,6 +4,7 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import retrofit2.Response
 import retrofit2.http.Body
+import retrofit2.http.DELETE
 import retrofit2.http.GET
 import retrofit2.http.PUT
 import retrofit2.http.Path
@@ -97,6 +98,22 @@ internal interface SpotifyWebApi {
 
     @GET("me/player/recently-played")
     suspend fun recentlyPlayed(@Query("limit") limit: Int): SpRecentlyPlayed
+
+    // ---- Liked Songs. Spotify moved saving to one `/me/library` endpoint
+    // that takes URIs in February 2026; the per-type `/me/tracks` one is the
+    // fallback for an account or region still on the old API. 200 on success.
+
+    @PUT("me/library")
+    suspend fun saveToLibrary(@Query("uris") uris: String): Response<Unit>
+
+    @DELETE("me/library")
+    suspend fun removeFromLibrary(@Query("uris") uris: String): Response<Unit>
+
+    @PUT("me/tracks")
+    suspend fun saveTracks(@Query("ids") ids: String): Response<Unit>
+
+    @DELETE("me/tracks")
+    suspend fun removeTracks(@Query("ids") ids: String): Response<Unit>
 
     // ---- Playback helpers. The Spotify app plays the audio through App
     // Remote; these only fill the gaps App Remote leaves (see SpotifyPlayback).

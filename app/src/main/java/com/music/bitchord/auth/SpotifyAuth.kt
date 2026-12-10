@@ -15,7 +15,10 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
@@ -27,8 +30,6 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
-import kotlinx.serialization.json.longOrNull
 import okhttp3.FormBody
 import okhttp3.Request
 import java.io.IOException
@@ -53,15 +54,13 @@ object SpotifyAuth {
     private const val TOKEN_URL = "https://accounts.spotify.com/api/token"
     private const val ME_URL = "https://api.spotify.com/v1/me"
 
-    /** Refresh this long before the access token runs out. */
-    private const val REFRESH_MARGIN_MS = 5 * 60_000L
-
     /** How long to wait before trying a failed refresh again (network trouble, not a revoked grant). */
     private const val RETRY_MS = 60_000L
 
     private const val KEY_ACCESS = "access_token"
     private const val KEY_REFRESH = "refresh_token"
     private const val KEY_EXPIRES_AT = "expires_at"
+    private const val KEY_ISSUED_AT = "issued_at"
     private const val KEY_SCOPE = "scope"
     private const val KEY_DISPLAY_NAME = "display_name"
     private const val KEY_USER_ID = "user_id"
@@ -87,6 +86,8 @@ object SpotifyAuth {
         val scope: String?,
         val displayName: String?,
         val userId: String?,
+        /** When the access token was issued; 0 for a session saved before this was recorded. */
+        val issuedAtMs: Long = 0L,
     )
 
     sealed interface Status {
@@ -110,6 +111,15 @@ object SpotifyAuth {
 
     private val _status = MutableStateFlow<Status>(Status.Idle)
     val status: StateFlow<Status> = _status.asStateFlow()
+
+    private val _sessionEnded = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+
+    /**
+     * Emits when Spotify revoked the session on its own (the refresh token
+     * stopped working), as opposed to the user signing out, so the app can
+     * say why it is suddenly signed out.
+     */
+    val sessionEnded: SharedFlow<Unit> = _sessionEnded.asSharedFlow()
 
     /** Whether this build was given a Client ID at all. */
     val isConfigured: Boolean get() = BuildConfig.SPOTIFY_CLIENT_ID.isNotBlank()
@@ -195,7 +205,7 @@ object SpotifyAuth {
     /** A valid access token, refreshed first if it is close to expiring. Null when signed out. */
     suspend fun accessToken(): String? {
         val current = _session.value ?: return null
-        if (current.expiresAtMs - REFRESH_MARGIN_MS > System.currentTimeMillis()) return current.accessToken
+        if (SpotifyTokens.isFresh(current, System.currentTimeMillis())) return current.accessToken
         refresh(current)
         return _session.value?.accessToken
     }
@@ -222,7 +232,7 @@ object SpotifyAuth {
     private suspend fun keepFresh() {
         _session.collectLatest { current ->
             if (current == null || current.refreshToken.isNullOrBlank()) return@collectLatest
-            val wait = current.expiresAtMs - REFRESH_MARGIN_MS - System.currentTimeMillis()
+            val wait = SpotifyTokens.refreshDelayMs(current, System.currentTimeMillis())
             if (wait > 0) delay(wait)
             while (true) {
                 // A successful refresh replaces the session, which restarts this block.
@@ -258,6 +268,7 @@ object SpotifyAuth {
             Log.w(TAG, "refresh token rejected (${e.message}); signing out")
             signOut()
             _status.value = Status.Failed("Your Spotify session ended. Sign in again.")
+            _sessionEnded.tryEmit(Unit)
             true
         } catch (e: Exception) {
             Log.w(TAG, "token refresh failed, will retry", e)
@@ -303,37 +314,24 @@ object SpotifyAuth {
             val text = response.body?.string().orEmpty()
             val parsed = runCatching { json.parseToJsonElement(text).jsonObject }.getOrNull()
             if (!response.isSuccessful) {
-                val error = parsed?.string("error")
-                val description = parsed?.string("error_description")
-                val message = listOfNotNull(error, description).joinToString(": ")
-                    .ifBlank { "HTTP ${response.code}" }
+                val (message, revoked) = SpotifyTokens.failure(response.code, parsed)
                 // invalid_grant: the code or refresh token is no longer any good.
-                if (error == "invalid_grant") throw TokenRejected(message)
+                if (revoked) throw TokenRejected(message)
                 throw IOException("Spotify token request failed: $message")
             }
             parsed ?: throw IOException("Spotify token response was not JSON")
         }
     }
 
-    private fun fromTokenResponse(token: JsonObject, previous: Session?): Session {
-        val access = token.string("access_token") ?: throw IOException("Spotify returned no access token")
-        val expiresIn = token["expires_in"]?.jsonPrimitive?.longOrNull ?: 3600L
-        return Session(
-            accessToken = access,
-            // Spotify may rotate the refresh token; when it doesn't send one, the old one still works.
-            refreshToken = token.string("refresh_token") ?: previous?.refreshToken,
-            expiresAtMs = System.currentTimeMillis() + expiresIn * 1000L,
-            scope = token.string("scope") ?: previous?.scope,
-            displayName = previous?.displayName,
-            userId = previous?.userId,
-        )
-    }
+    private fun fromTokenResponse(token: JsonObject, previous: Session?): Session =
+        SpotifyTokens.session(token, previous, System.currentTimeMillis())
 
     private fun save(session: Session) {
         prefs?.edit()
             ?.putString(KEY_ACCESS, session.accessToken)
             ?.putString(KEY_REFRESH, session.refreshToken)
             ?.putLong(KEY_EXPIRES_AT, session.expiresAtMs)
+            ?.putLong(KEY_ISSUED_AT, session.issuedAtMs)
             ?.putString(KEY_SCOPE, session.scope)
             ?.putString(KEY_DISPLAY_NAME, session.displayName)
             ?.putString(KEY_USER_ID, session.userId)
@@ -350,6 +348,7 @@ object SpotifyAuth {
             scope = store.getString(KEY_SCOPE, null),
             displayName = store.getString(KEY_DISPLAY_NAME, null),
             userId = store.getString(KEY_USER_ID, null),
+            issuedAtMs = store.getLong(KEY_ISSUED_AT, 0L),
         )
     }
 

@@ -509,3 +509,20 @@ controls that have no Spotify equivalent (e.g. music-video toggle, dislike).
 - The app installs as BitChord Spot (`com.hood.bitchordspot`, `dev` flavor);
   the Kotlin package stays `com.music.bitchord`. Credits and licences are in
   `NOTICE.md`.
+
+## 11. Testing (in place)
+
+- **`docs/TEST_CHECKLIST.md`** – what to try on the phone (login, token
+  refresh, playing from each screen, queue, background, Spotify app killed,
+  airplane mode) and what each step should do.
+- Pure logic lives apart so it is unit tested in CI: `auth/SpotifyTokens.kt`
+  (refresh timing, token responses), `data/spotify/SpotifyRetry.kt` (429
+  `Retry-After`, one retry on 5xx, offline detection) and the mappers. Tests in
+  `app/src/test/.../auth/SpotifyTokensTest.kt` and
+  `app/src/test/.../data/spotify/`; the workflow runs only these, after the
+  APK upload.
+- Likes go to Spotify (`SpotifyMusicSource.setLiked`: `PUT/DELETE
+  /me/library?uris=`, falling back to `/me/tracks?ids=`).
+- `SpotifyRemote` reconnects on its own only while BitChord is on screen;
+  `SpotifyPlayback` keeps the last track when the link drops and replays it on
+  Play if the Spotify app came back empty.

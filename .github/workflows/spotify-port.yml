@@ -106,6 +106,25 @@ jobs:
           path: app/build/outputs/apk/dev/debug/*.apk
           if-no-files-found: error
 
+      # The port's own unit tests (token refresh timing, Retry-After, Web API
+      # mapping). Upstream's suite targets YouTube-era behaviour and runs in
+      # upstream's own check workflow, so only these are run here. After the
+      # APK upload, so a red test still leaves an APK to try.
+      - name: Unit tests (Spotify port)
+        id: unit_tests
+        run: |
+          ./gradlew :app:testDevDebugUnitTest -Pbitchord.bundleWear=false --stacktrace \
+            --tests 'com.music.bitchord.data.spotify.*' \
+            --tests 'com.music.bitchord.auth.SpotifyTokensTest'
+
+      - name: Upload unit test report
+        if: failure() && steps.unit_tests.outcome == 'failure'
+        uses: actions/upload-artifact@v4
+        with:
+          name: spotify-unit-test-report
+          path: app/build/reports/tests/testDevDebugUnitTest
+          if-no-files-found: ignore
+
       - name: Job summary
         if: always()
         env:

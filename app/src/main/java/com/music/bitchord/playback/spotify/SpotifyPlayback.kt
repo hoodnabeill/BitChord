@@ -189,7 +189,37 @@ object SpotifyPlayback : PlaybackController {
     override val repeatMode: Int
         get() = remoteState?.playbackOptions?.repeatMode?.toMediaRepeat() ?: Player.REPEAT_MODE_OFF
 
-    override fun play() = command { it.playerApi.resume() }
+    /**
+     * Resumes the Spotify app. If it has nothing loaded any more (it was
+     * killed, or swiped away and started again empty), the track still shown
+     * is played again from where it stopped instead of the tap doing nothing.
+     */
+    override fun play() {
+        scope.launch {
+            val remote = connectedRemote() ?: return@launch
+            val reported = remoteState
+                ?: withTimeoutOrNull(STATE_WAIT_MS) { SpotifyRemote.playerState.first { it != null } }
+            if (reported?.track == null && _state.value.song != null) {
+                replayShown()
+                return@launch
+            }
+            if (!remote.playerApi.resume().awaitOk("resume")) {
+                if (SpotifyRemote.playerState.value?.track == null) replayShown()
+                else _messages.tryEmit(R.string.spotify_play_failed)
+            }
+        }
+    }
+
+    /** Plays the track on screen again (in its list, when it has one) and returns to where it was. */
+    private suspend fun replayShown() {
+        val shown = _state.value.song ?: return
+        if (!shown.videoId.startsWith(SpotifyIds.TRACK)) return
+        val at = anchorPositionMs
+        val index = list.indexOfFirst { it.videoId == shown.videoId }
+        Log.d(TAG, "Spotify has nothing loaded; playing ${shown.videoId} again")
+        if (index >= 0) playList(list, index, contextUri) else playList(listOf(shown), 0, contextUri = null)
+        if (at > RESTART_THRESHOLD_MS && SpotifyRemote.playerState.value?.track?.uri == shown.videoId) seekTo(at)
+    }
 
     override fun pause() = command { it.playerApi.pause() }
 
@@ -598,7 +628,11 @@ object SpotifyPlayback : PlaybackController {
         val state = remoteState
         val track = state?.track
         val pendingSong = pendingUri?.let { uri -> list.firstOrNull { it.videoId == uri } }
-        val song = pendingSong ?: track?.let(::songFor)
+        // Disconnected (the Spotify app was killed or the link dropped): keep
+        // showing the last track, stopped, so the mini player stays and Play
+        // can bring it back (see [play]).
+        val kept = if (state == null) _state.value.song else null
+        val song = pendingSong ?: track?.let(::songFor) ?: kept
         val onList = song != null && listIndex in list.indices &&
             list[listIndex].videoId == song.videoId
         val (queue, queueIndex) = when {
@@ -610,6 +644,7 @@ object SpotifyPlayback : PlaybackController {
         val walking = mode == Mode.MANAGED && onList
         val duration = when {
             pendingSong != null -> pendingSong.durationMillis()
+            kept != null && track == null -> _state.value.durationMs
             else -> track?.duration?.coerceAtLeast(0L) ?: 0L
         }
         _state.value = _state.value.copy(

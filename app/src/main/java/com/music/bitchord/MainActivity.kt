@@ -1179,6 +1179,10 @@ private fun BitChordApp(
     LaunchedEffect(Unit) {
         SpotifyPlayback.messages.collect { message -> showQueueNotice(context.getString(message)) }
     }
+    // Spotify ended the session itself (the sign-in was revoked or expired for good).
+    LaunchedEffect(Unit) {
+        SpotifyAuth.sessionEnded.collect { showQueueNotice(context.getString(R.string.spotify_session_ended)) }
+    }
     // Said once when the app opens without the Spotify app to play through.
     val spotifyConnection by SpotifyRemote.connection.collectAsStateWithLifecycle()
     LaunchedEffect(onSpotify, spotifyConnection) {

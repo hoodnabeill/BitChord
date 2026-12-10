@@ -36,18 +36,12 @@ import com.music.bitchord.data.DebugLog as Log
  * [install]); YouTube Music stays the source otherwise.
  *
  * Every Web API request goes through [req], which honours 429's
- * `Retry-After` before trying again. 401s are refreshed and retried one layer
- * down, in [SpotifyHttp].
+ * `Retry-After` and gives a 5xx one more try (rules in [SpotifyRetry]). 401s
+ * are refreshed and retried one layer down, in [SpotifyHttp].
  */
 object SpotifyMusicSource : MusicSource {
 
     private const val TAG = "SpotifyMusicSource"
-
-    /** How many times one request waits out a 429 before giving up. */
-    private const val MAX_RATE_RETRIES = 3
-
-    /** A `Retry-After` longer than this is reported rather than waited on. */
-    private const val MAX_RETRY_AFTER_S = 30L
 
     /** [allSongs] stops after this many pages (2,500 tracks at 50 a page). */
     private const val MAX_PAGES = 50
@@ -441,6 +435,23 @@ object SpotifyMusicSource : MusicSource {
         return out.values.toList()
     }
 
+    // ---- Liked Songs ----------------------------------------------------------
+
+    /**
+     * Saves [trackUri] to Liked Songs, or takes it out. Tries the current
+     * `/me/library` endpoint first and the older `/me/tracks` one if Spotify
+     * doesn't know the first (404, 405) or won't let this app use it (403).
+     */
+    suspend fun setLiked(trackUri: String, liked: Boolean): Result<Unit> = call("like") {
+        val id = SpotifyIds.idOf(trackUri, SpotifyIds.TRACK) ?: throw IOException("This song isn't on Spotify.")
+        val current = req { if (liked) saveToLibrary(trackUri) else removeFromLibrary(trackUri) }
+        if (current.isSuccessful) return@call
+        if (current.code() !in setOf(403, 404, 405)) throw HttpException(current)
+        Log.d(TAG, "me/library answered ${current.code()}; using me/tracks")
+        val older = req { if (liked) saveTracks(id) else removeTracks(id) }
+        if (!older.isSuccessful) throw HttpException(older)
+    }
+
     // ---- Plumbing -------------------------------------------------------------
 
     /** Every entry of a paged list, up to [maxPages] pages. */
@@ -457,9 +468,8 @@ object SpotifyMusicSource : MusicSource {
     }
 
     /**
-     * One Web API request, waiting out a 429 for as long as its `Retry-After`
-     * says (up to [MAX_RETRY_AFTER_S]) and then trying again, at most
-     * [MAX_RATE_RETRIES] times.
+     * One Web API request, sent again after a 429 (once its `Retry-After` has
+     * passed) or a passing server error, as [SpotifyRetry] decides.
      */
     private suspend fun <T> req(block: suspend SpotifyWebApi.() -> T): T {
         var attempt = 0
@@ -467,12 +477,11 @@ object SpotifyMusicSource : MusicSource {
             try {
                 return SpotifyHttp.api.block()
             } catch (e: HttpException) {
-                if (e.code() != 429 || attempt >= MAX_RATE_RETRIES) throw e
-                val retryAfter = e.response()?.headers()?.get("Retry-After")?.trim()?.toLongOrNull() ?: 1L
-                if (retryAfter > MAX_RETRY_AFTER_S) throw e
+                val retryAfter = e.response()?.headers()?.get("Retry-After")
+                val wait = SpotifyRetry.delayMs(e.code(), retryAfter, attempt, System.currentTimeMillis()) ?: throw e
                 attempt++
-                Log.w(TAG, "rate limited; retrying in ${retryAfter}s (attempt $attempt)")
-                delay(retryAfter.coerceAtLeast(1L) * 1000L)
+                Log.w(TAG, "HTTP ${e.code()}; retrying in ${wait}ms (attempt $attempt)")
+                delay(wait)
             }
         }
     }
@@ -512,6 +521,8 @@ object SpotifyMusicSource : MusicSource {
             e,
         )
         is kotlinx.serialization.SerializationException -> IOException("Spotify sent something this app couldn't read.", e)
-        else -> e
+        // Offline or airplane mode. Worded so the app's own error mapping
+        // (MainViewModel.friendly) shows its "no internet connection" text.
+        else -> if (SpotifyRetry.isNetworkFailure(e)) IOException("Unable to resolve host api.spotify.com", e) else e
     }
 }

@@ -37,12 +37,26 @@ internal object SpotifyHttp {
         override fun intercept(chain: Interceptor.Chain): Response {
             // OkHttp runs interceptors on its own worker threads, so waiting on
             // the token (which may refresh it first) blocks no coroutine.
-            val token = runBlocking { SpotifyAuth.accessToken() } ?: throw NotSignedIn()
+            val token = ioSafe { SpotifyAuth.accessToken() } ?: throw NotSignedIn()
             val response = chain.proceed(signed(chain, token))
             if (response.code != 401) return response
-            val fresh = runBlocking { SpotifyAuth.refreshAfterRejection(token) } ?: return response
+            val fresh = ioSafe { SpotifyAuth.refreshAfterRejection(token) } ?: return response
             response.close()
             return chain.proceed(signed(chain, fresh))
+        }
+
+        /**
+         * Runs a token lookup for the interceptor. Anything but an
+         * IOException escaping an interceptor is rethrown on OkHttp's worker
+         * thread and takes the app down, so the rest (an interrupted wait on
+         * a cancelled call, say) is reported as an IOException instead.
+         */
+        private fun <T> ioSafe(block: suspend () -> T): T = try {
+            runBlocking { block() }
+        } catch (e: IOException) {
+            throw e
+        } catch (e: Exception) {
+            throw IOException("Couldn't get a Spotify token", e)
         }
 
         private fun signed(chain: Interceptor.Chain, token: String) =
