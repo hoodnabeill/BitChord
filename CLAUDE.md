@@ -19,10 +19,15 @@ underneath:
 - **Read `docs/SPOTIFY_PORT.md` first.** It maps where the YouTube Music
   (Innertube) calls live, the models the UI consumes, the playback service, every
   screen, and the files that change.
-- **Keep BitChord's UI.** Screens, navigation, theming and the now-playing
-  screen (`sharedUi/**`, `MiniPlayer`, `DetailScreen`, `AppNavigator`) stay as
-  they are. Swap the data and playback underneath; only hide controls that have
-  no Spotify equivalent.
+- **BitChord's UI is off limits.** The owner loves it. Screens, components,
+  navigation, theming, colours, typography, spacing, animations and the
+  now-playing screen (`sharedUi/**`, `MiniPlayer`, `DetailScreen`,
+  `AppNavigator`) keep their look exactly. Swap the data and playback
+  underneath by mapping Spotify data into BitChord's existing models. New
+  screens the plan requires (Spotify login) use only BitChord's existing
+  components and theme. Features with no Spotify equivalent are hidden at their
+  entry point, never redesigned around, and layouts are not reflowed to fill
+  the gap. If a change seems to need a visual change, stop and ask the owner.
 - **Never commit the Spotify Client ID**, tokens, keystores or
   `local.properties`. CI writes `local.properties` from GitHub secrets
   (`SPOTIFY_CLIENT_ID`, `SPOTIFY_REDIRECT_URI`, `DEBUG_KEYSTORE_B64`).
