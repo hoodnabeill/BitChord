@@ -14,11 +14,10 @@ its code are their work.
   BitChord's links (YouTube Music links, Listen Together invites,
   `bitchord://`).
 - Music comes from the user's own Spotify account (Premium): sign-in in the
-  browser, browsing with the Spotify Web API. Playback is moving from the
-  Spotify App Remote SDK (the official Spotify app plays the audio) to a
-  native engine inside this app, built on librespot and ported from Square
-  (see below). Until that switch lands, the App Remote path is still the one
-  in use.
+  browser, browsing with the Spotify Web API. Playback runs inside this app:
+  a native engine built on librespot and ported from Square (see below)
+  decodes Spotify tracks into BitChord's own player. The official Spotify app
+  is not needed.
 - BitChord features that need BitChord's own audio player or YouTube Music
   (downloads, the equaliser, Automix, music videos, stream quality and
   sources, the song cache, local files, Listen Together, YouTube-only
@@ -29,15 +28,14 @@ its code are their work.
 
 - BitChord and this fork: **GNU General Public License v3.0**, see
   [LICENSE](LICENSE). The fork's source is published under the same licence.
-- Spotify App Remote SDK (`app/libs/spotify-app-remote-release-0.8.0.aar`):
-  Apache License 2.0, see `app/libs/spotify-app-remote-LICENSE` and
-  `app/libs/spotify-app-remote-NOTICE`.
 - **Square** by Lelonio and contributors
   ([github.com/Lelonio/Square](https://github.com/Lelonio/Square)), GNU
   General Public License v3.0: the native playback core in `native/`
   (`Cargo.toml`, `src/`, `vendor/`) and the Kotlin bindings in
   `app/src/main/java/com/music/bitchord/playback/librespot/` are ported from
-  Square's `native/` crate and its `NativeBridge` / `AudioOutput`. The
+  Square's `native/` crate and its `NativeBridge` / `AudioOutput` (BitChord
+  Spot hands the engine's PCM to its own ExoPlayer instead of an AudioTrack;
+  the play-mark and direct-mode patches are this fork's). The
   Spotify sign-in (`app/src/main/java/com/music/bitchord/auth/SpotifyLoopback.kt`,
   `LoginKeepAlive.kt`, `EngineCredentials.kt`, `SpotifyStreamingAuth.kt`) is
   ported from Square's `auth/` (`SpotifyOAuth`, `LoginKeepAlive`,

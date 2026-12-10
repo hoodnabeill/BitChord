@@ -322,7 +322,7 @@ object StreamResolver {
      * [PlaybackService][com.music.bitchord.playback.PlaybackService]'s load-error
      * policy and `recoverFrom`.
      */
-    class PermanentlyUnplayableException(reason: String) : IOException(reason)
+    open class PermanentlyUnplayableException(reason: String) : IOException(reason)
 
     /**
      * Tracks that have already failed for a reason retrying cannot fix, and

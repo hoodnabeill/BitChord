@@ -1,8 +1,8 @@
 /*
  * Engine start-up, after Square's PlaybackService.connectEngine
- * (github.com/Lelonio/Square, GPL-3.0). Not wired into playback yet: nothing
- * in the app calls this. The Media3 player that drives the engine (Square's
- * LibrespotPlayer) arrives with the phase that moves playback onto it.
+ * (github.com/Lelonio/Square, GPL-3.0). Started by [LibrespotSession] the
+ * first time BitChord's player opens a Spotify track; the PCM goes to
+ * [LibrespotPcm] and from there into BitChord's ExoPlayer.
  */
 package com.music.bitchord.playback.librespot
 
@@ -26,7 +26,7 @@ object LibrespotEngine {
     private const val KEY_DEVICE_ID = "device_id"
 
     /** Where the engine's PCM goes. One per process, like the engine. */
-    val audioOutput = LibrespotAudioOutput()
+    val audioOutput = LibrespotPcm
 
     private val _events = MutableSharedFlow<LibrespotEvent>(extraBufferCapacity = 64)
 
@@ -35,6 +35,9 @@ object LibrespotEngine {
 
     private val listener = object : NativeEvents {
         override fun onEvent(type: String, uri: String, positionMs: Long) {
+            LibrespotPcm.onEngineEvent(type, uri)
+            // Spotify refusing the keys a song needs (see the audio_key patch).
+            if (type == "key_refused") LibrespotSession.say(com.music.bitchord.R.string.spotify_key_refused)
             _events.tryEmit(LibrespotEvent(type, uri, positionMs))
         }
     }

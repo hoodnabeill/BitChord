@@ -115,8 +115,8 @@ internal interface SpotifyWebApi {
     @DELETE("me/tracks")
     suspend fun removeTracks(@Query("ids") ids: String): Response<Unit>
 
-    // ---- Playback helpers. The Spotify app plays the audio through App
-    // Remote; these only fill the gaps App Remote leaves (see SpotifyPlayback).
+    // ---- Playback endpoints from the App Remote days. Playback now runs in
+    // the app (librespot); nothing calls these, kept with their models.
 
     /** One track, for the artwork of a track App Remote reports without a usable image. */
     @GET("tracks/{id}")

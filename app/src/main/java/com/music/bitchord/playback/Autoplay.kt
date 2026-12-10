@@ -80,6 +80,9 @@ fun autoplayQueueNeedsRefresh(
  * carry YouTube ids, so they are matched on YouTube before the radio request.
  */
 suspend fun youtubeSeedFor(song: Song): String? {
+    // A Spotify track has no YouTube station, and matching it to one would
+    // carry on with YouTube songs this app cannot play: no AutoPlay batch.
+    if (song.videoId.startsWith("spotify:")) return null
     if (SourceRegistry.parseTrackKey(song.videoId) == null) return song.videoId
     val target = TrackMatcher.targetOf(song)
     val query = TrackMatcher.queries(target).firstOrNull() ?: return null

@@ -1899,8 +1899,14 @@ class PlaybackService : MediaLibraryService() {
         AudioCache.setUpstream(defaultDataSourceFactory)
         // DsdExtractorsFactory: the stock extractors plus DSF/DFF, which Media3
         // cannot open at all. A DSD file leaves the extractor as float PCM.
+        // Spotify tracks are decoded by librespot and handed over as a WAV
+        // stream (see librespot/LibrespotDataSource), outermost so they never
+        // reach the cache or the resolver; everything else flows as before.
         mediaSourceFactory = DefaultMediaSourceFactory(
-            MusicOnlyPlayback.holdingFactory(AudioCache.playbackFactory(defaultDataSourceFactory)),
+            com.music.bitchord.playback.librespot.LibrespotDataSource.Factory(
+                this,
+                MusicOnlyPlayback.holdingFactory(AudioCache.playbackFactory(defaultDataSourceFactory)),
+            ),
             DsdExtractorsFactory(),
         )
             .setLoadErrorHandlingPolicy(PermanentAwareLoadErrorPolicy())
@@ -4731,6 +4737,14 @@ class PlaybackService : MediaLibraryService() {
         val mediaId = item.mediaId
         val uri = item.localConfiguration?.uri
         val position = player.currentPosition.coerceAtLeast(0L)
+        // A Spotify account that cannot play (not Premium, playback not signed
+        // in) fails every track the same way: stop on this one, which the
+        // notice strip has explained, rather than skipping through the queue.
+        if (spotifyAccountProblem(error)) {
+            TrackLog.w("BitChord", "Spotify can't play for this account; pausing", error, about = mediaId)
+            player.pause()
+            return
+        }
         val attempts = recoveries.getOrDefault(mediaId, 0) + 1
         recoveries[mediaId] = attempts
         TrackLog.w(
@@ -5233,6 +5247,16 @@ class PlaybackService : MediaLibraryService() {
      * what the resolver actually threw. A shallow `is` check sees only the
      * outermost of those three.
      */
+    private fun spotifyAccountProblem(error: Throwable?): Boolean {
+        var cause = error
+        var depth = 0
+        while (cause != null && depth++ < PERMANENT_CAUSE_DEPTH) {
+            if (cause is com.music.bitchord.playback.librespot.LibrespotSession.AccountProblem) return true
+            cause = cause.cause?.takeIf { it !== cause }
+        }
+        return false
+    }
+
     private fun permanentReason(error: Throwable?): String? {
         var cause = error
         var depth = 0
@@ -7495,12 +7519,6 @@ class PlaybackService : MediaLibraryService() {
      * destination is actually sounding: the phone, Cast, or the watch.
      */
     private fun pauseActiveForSleep() {
-        // Signed in to Spotify, the Spotify app is what is sounding and this
-        // service's player sits idle: the timer pauses Spotify instead.
-        if (com.music.bitchord.playback.spotify.SpotifyPlayback.ownsPlayback) {
-            com.music.bitchord.playback.spotify.SpotifyPlayback.pause()
-            return
-        }
         sleepPauseTarget(mediaSession?.player, player)?.pause()
     }
 
@@ -8635,17 +8653,6 @@ class PlaybackService : MediaLibraryService() {
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaLibrarySession? =
         mediaSession
-
-    /**
-     * Signed in to Spotify, the Spotify app plays the music and posts its own
-     * media notification, so this service's would be a second one for the
-     * same song. Held back then — unless Media3 needs it to bring the service
-     * to the foreground, which it can't skip without the system killing it.
-     */
-    override fun onUpdateNotification(session: MediaSession, startInForegroundRequired: Boolean) {
-        if (com.music.bitchord.playback.spotify.SpotifyPlayback.ownsPlayback && !startInForegroundRequired) return
-        super.onUpdateNotification(session, startInForegroundRequired)
-    }
 
     /**
      * Called by Android when the user swipes this app's task away from the

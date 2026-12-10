@@ -479,17 +479,9 @@ dependencies {
     // ---- Auth/session storage ----
     implementation("androidx.security:security-crypto:1.1.0-alpha06")
 
-    // ---- Spotify Auth library: no longer called (sign-in is SpotifyLoopback's
-    // own PKCE flow); kept beside App Remote until playback moves onto
-    // librespot, then both go. ----
-    implementation("com.spotify.android:auth:5.0.0")
-
-    // ---- Spotify playback: the official App Remote SDK (the Spotify app plays the audio) ----
-    // Not on Maven: the AAR is vendored from github.com/spotify/android-sdk's
-    // latest release (v0.8.0), Apache-2.0, licence and notice beside it in libs/.
-    // It maps its protocol messages with Gson, which it does not bring itself.
-    implementation(files("libs/spotify-app-remote-release-0.8.0.aar"))
-    implementation("com.google.code.gson:gson:2.11.0")
+    // ---- Spotify playback: librespot in the Rust core (native/, built by
+    // cargoBuild below), decoding into the playback service's ExoPlayer. The
+    // Spotify Auth library and the App Remote SDK are gone with the Spotify app. ----
 
     // ---- Spotify Web API: Retrofit over the shared OkHttp transport, JSON via kotlinx.serialization ----
     // Retrofit 3 ships the kotlinx.serialization converter as a first-party artifact.

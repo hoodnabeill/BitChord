@@ -12,7 +12,7 @@ import com.music.bitchord.data.model.UserPlaylist
  * draw, so no screen has to know where its music came from.
  *
  * Ids are Spotify URIs throughout: a track's [Song.videoId] is
- * `spotify:track:<id>` (what App Remote plays), albums, artists and playlists
+ * `spotify:track:<id>` (what librespot loads), albums, artists and playlists
  * are `spotify:album:<id>`, `spotify:artist:<id>` and `spotify:playlist:<id>`,
  * and Liked Songs is [SpotifyIds.LIKED_SONGS].
  *

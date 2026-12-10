@@ -1,4 +1,13 @@
-//! Audio output through an Android `AudioTrack` on the Kotlin side.
+//! Audio output to the Kotlin side.
+//!
+//! BitChord Spot: the Kotlin object is `LibrespotPcm`, which hands the PCM to
+//! the app's own ExoPlayer as a WAV stream (see LibrespotDataSource) rather
+//! than to an AudioTrack, so BitChord's media session, effects and crossfade
+//! all apply. Each packet is preceded, when it changes, by the player's
+//! [`PlayMark`](librespot_playback::player::PlayMark): which track and where,
+//! so the reader knows exactly which bytes it is being given. The notes below
+//! are Square's, about its AudioTrack; the pacing they describe now comes from
+//! the reader, whose buffer blocks `write` when it is full.
 //!
 //! librespot ships a rodio/cpal backend that does work on Android, but cpal
 //! chooses its own AAudio buffer size and the result underruns audibly. This
@@ -92,6 +101,8 @@ pub struct AndroidSink {
     pcm: Vec<u8>,
     /// The bundle this sink belongs to; see [`stale`].
     generation: u64,
+    /// The last [`PlayMark`](librespot_playback::player::PlayMark) passed on.
+    mark: u64,
 }
 
 impl AndroidSink {
@@ -99,6 +110,7 @@ impl AndroidSink {
         Self {
             pcm: Vec::new(),
             generation,
+            mark: 0,
         }
     }
 
@@ -208,6 +220,31 @@ impl Sink for AndroidSink {
         let mut env = vm
             .attach_current_thread_permanently()
             .map_err(|e| SinkError::ConnectionRefused(e.to_string()))?;
+
+        // BitChord Spot: which track and where these packets are from, told
+        // before the first of them; see PlayMark.
+        if let Some(mark) = librespot_playback::player::play_mark() {
+            if mark.seq != self.mark {
+                self.mark = mark.seq;
+                let uri = env
+                    .new_string(&mark.uri)
+                    .map_err(|e| SinkError::OnWrite(e.to_string()))?;
+                env.call_method(
+                    &output,
+                    "mark",
+                    "(Ljava/lang/String;JJ)V",
+                    &[
+                        JValue::Object(&uri),
+                        JValue::Long(mark.position_ms as i64),
+                        JValue::Long(mark.duration_ms as i64),
+                    ],
+                )
+                .map_err(|e| SinkError::OnWrite(format!("mark failed: {e}")))?;
+                // A local reference made on a thread that stays attached for
+                // good is never freed by a return to Java: dropped here.
+                let _ = env.delete_local_ref(uri);
+            }
+        }
 
         // A direct buffer over the Rust allocation: AudioTrack can consume it as
         // is, so the PCM is never copied into the Java heap. Built fresh each

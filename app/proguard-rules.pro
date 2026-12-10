@@ -95,14 +95,6 @@
 -dontwarn com.android.org.conscrypt.**
 -dontwarn io.github.muntashirakon.adb.**
 
-# ---- Spotify App Remote SDK ------------------------------------------------------
-# Its protocol types are filled in by Gson through reflection; the AAR's own
-# consumer rules cover most of this, repeated here for the vendored file AAR.
--keep class com.spotify.protocol.** { *; }
--keep class com.spotify.android.appremote.** { *; }
--dontwarn com.spotify.protocol.**
--dontwarn com.spotify.android.appremote.**
--dontwarn com.fasterxml.jackson.**
 
 # ---- librespot core (native/, libbitchordcore.so) ---------------------------
 # native fn declarations resolved against this class
@@ -112,5 +104,5 @@
 # called from the engine's event pump (native/src/engine.rs)
 -keep class com.music.bitchord.playback.librespot.NativeEvents { *; }
 -keep class * implements com.music.bitchord.playback.librespot.NativeEvents { *; }
-# start / stop / write / writeVoice, called from the audio sink (native/src/sink.rs)
--keep class com.music.bitchord.playback.librespot.LibrespotAudioOutput { *; }
+# start / stop / mark / write / writeVoice, called from the audio sink (native/src/sink.rs)
+-keep class com.music.bitchord.playback.librespot.LibrespotPcm { *; }

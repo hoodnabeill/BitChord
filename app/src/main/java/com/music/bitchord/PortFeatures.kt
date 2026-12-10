@@ -4,10 +4,11 @@ package com.music.bitchord
  * The BitChord features this Spotify build cannot offer, switched off in one
  * place.
  *
- * The audio is played by the Spotify app through App Remote: no audio bytes
- * ever reach this app, so nothing that downloads, caches, decodes, filters or
- * mixes audio can work, and nothing that needs a YouTube Music session or a
- * YouTube video stream can either. Each flag hides the feature at its entry
+ * Spotify tracks are decoded by librespot into BitChord's own player (see
+ * `playback/librespot/`), so the audio features (equaliser, crossfade and
+ * Automix, downloads) can come back by flipping their flag once each has been
+ * checked against that stream. Nothing that needs a YouTube Music session or a
+ * YouTube video stream can work. Each flag hides the feature at its entry
  * point (a settings row, a menu row, a library link, a player surface) and
  * leaves every screen's layout and look as BitChord draws it. The code behind
  * them stays, unreachable, so a flag can be turned back on.

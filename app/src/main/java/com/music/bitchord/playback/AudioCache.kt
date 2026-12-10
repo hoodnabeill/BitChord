@@ -1409,6 +1409,9 @@ object AudioCache {
         // typically a good deal closer than googlevideo anyway.
         //
         val videoIds = mediaIds.filter { SourceRegistry.parseTrackKey(it) == null }
+            // Spotify tracks are decoded by librespot as they play (see
+            // librespot/LibrespotDataSource) and never cached here.
+            .filterNot { it.startsWith("spotify:") }
             // A track already on disk needs no reading ahead, and read-ahead
             // speaks only to googlevideo: warming one would spend mobile data
             // fetching a second copy of a file the listener deliberately saved,

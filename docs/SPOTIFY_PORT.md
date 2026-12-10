@@ -8,9 +8,9 @@ Spotify library underneath.
 > Premium client that plays the audio itself, the way the open-source app
 > Square (github.com/Lelonio/Square, GPL-3.0) does: librespot in a Rust core
 > instead of the Spotify app. This reverses the earlier "never librespot, never
-> raw audio" rule. Sections 9 and 10 describe the App Remote setup that is
-> still in place until playback is switched over; section 12 describes the
-> librespot core. Square's Liquid Glass UI, YouTube Music changes, Soloist,
+> raw audio" rule. Playback moved onto librespot in phase C (section 9); the
+> App Remote SDK and the need for the Spotify app are gone. Section 12
+> describes the librespot core. Square's Liquid Glass UI, YouTube Music changes, Soloist,
 > the Web Playback SDK fallback, Spotify's DJ and decrypting downloads to plain
 > files are not ported.
 
@@ -20,12 +20,12 @@ Spotify library underneath.
   playback signs in separately as librespot's client. See section 13.
 - **Browsing:** Spotify Web API (`https://api.spotify.com/v1/...`) with the
   user's access token.
-- **Playback (target):** librespot, in `native/` (Rust, ported from Square),
-  loaded as `libbitchordcore.so` and driven from
-  `APP/playback/librespot/`. BitChord's equaliser, crossfade/Automix and
-  downloads come back once audio flows through the app.
-- **Playback (today):** Spotify App Remote SDK (`spotify-app-remote-release-*.aar`);
-  the official Spotify app plays the audio. Goes away with the switch.
+- **Playback:** librespot, in `native/` (Rust, ported from Square), loaded as
+  `libbitchordcore.so` and driven from `APP/playback/librespot/`. It decodes
+  into BitChord's own ExoPlayer (section 9), so the media session,
+  notification, queue and audio processors are BitChord's. Spotify Premium is
+  required. BitChord's equaliser, crossfade/Automix and downloads come back
+  in phase D by flipping their `PortFeatures` flags.
 
 Only the phone app (`:app`, `dev` flavor, applicationId `com.hood.bitchordspot`)
 matters. `:tv`, `:wearos`, `web/`, `backend/` and the desktop target are out of
@@ -296,7 +296,7 @@ trivial (`spotify:album:` / `spotify:artist:` / `spotify:playlist:`).
   `SH/data/lyrics/` (LrcLib, BetterLyrics, KuGou, Genius, ... are keyed by
   title/artist/duration and keep working; `YouTubeLyrics.kt` needs Innertube).
 
-### 4.4 Port strategy for playback (recommended)
+### 4.4 Port strategy for playback (the original App Remote plan; superseded, see section 9)
 
 Keep `PlaybackService` + `MediaLibrarySession` + `MediaController` so
 `rememberPlayerState`, `NowPlayingScreen`, `MiniPlayer`, the notification and
@@ -461,41 +461,73 @@ controls that have no Spotify equivalent (e.g. music-video toggle, dislike).
   commands (bounded context, radio, undo, version swap, autoplay) still use
   the `MediaController`.
 
-## 9. Playback through App Remote (in place)
+## 9. Playback through librespot, inside BitChord's player (phase C)
 
-- **SDK:** `app/libs/spotify-app-remote-release-0.8.0.aar` (latest release of
-  `spotify/android-sdk`, Apache-2.0; `spotify-app-remote-LICENSE` and `-NOTICE`
-  beside it) plus Gson, which it maps its protocol with.
-- **`APP/playback/spotify/SpotifyRemote.kt`** – the App Remote link. Connected
-  when the app starts and each time it returns to the foreground while signed in
-  to Spotify, reconnected with back-off when it drops, closed on sign-out.
-  `Connection.NotInstalled` (and the other failure reasons) map to the messages
-  shown on the existing notice strip above the mini player.
-- **`APP/playback/spotify/SpotifyPlayback.kt`** – `object SpotifyPlayback :
-  PlaybackController`. `MainActivity` uses it instead of `MediaControllerPlayback`
-  while a Spotify session exists, so `NowPlayingScreen`, `MiniPlayer` and the
-  queue sheet are unchanged. Album / playlist / Liked Songs pages in page order
-  play as their context (`play(contextUri)` + `skipToIndex`, corrected through the
-  Web API by track URI if a hidden entry shifted the index); other lists start
-  through App Remote and are handed to Spotify as a URI list
-  (`PUT /me/player/play`), or walked by BitChord if that is refused. The queue
-  sheet shows the played list, or Spotify's own queue (`GET /me/player/queue`)
-  for music started elsewhere and while shuffling. Cover art comes from the list
-  or from App Remote's image id (`spotify:image:<id>` ->
-  `https://i.scdn.co/image/<id>`), with `GET /tracks/{id}` as the fallback.
-- A Media3 `SimpleBasePlayer` inside `PlaybackService` was not used: the Spotify
-  app already owns the media session, notification, lock screen and headset
-  buttons, so a BitChord session over it would be a second notification and a
-  second media-button target. `PlaybackService` stays idle on Spotify and its
-  `onUpdateNotification` holds BitChord's notification back.
-- **Queue and shuffle on Spotify:** Add to queue / Play next, for one song or
-  a whole list (capped at 100 tracks), go onto the Spotify app's own queue
-  through App Remote (`queue(uri)`); a list starts playing instead only when
-  the Spotify app has nothing loaded. A page's Shuffle and Play buttons set
-  Spotify's shuffle on or off (`SpotifyPlayback.setShuffleForNextPlay`) before
-  the list starts. App Remote can't remove or reorder queued tracks, so the
-  queue sheet's remove, swipe-to-queue, bulk remove and drag answer with a
-  notice on Spotify and leave BitChord's idle player alone.
+The App Remote SDK, `SpotifyRemote` and `SpotifyPlayback` are gone, with the
+Spotify Auth library and Gson. `MainActivity` drives `MediaControllerPlayback`
+(the `PlaybackController` over BitChord's `PlaybackService`) for every track,
+Spotify's included, so its queue, shuffle, repeat, seek, sleep timer, media
+session, notification, lock screen and headset buttons are BitChord's own
+again; `onUpdateNotification` no longer holds the notification back.
+
+How a Spotify track reaches ExoPlayer:
+
+- A Spotify `Song` becomes a `bitchord://watch?v=spotify:track:<id>` item as
+  before. `LibrespotDataSource.Factory` wraps the whole data-source chain in
+  `PlaybackService` and takes those URIs (`spotifyUriOf`) before the audio
+  cache, `MusicOnlyPlayback` and the YouTube resolver ever see them: Spotify
+  audio is never written to disk.
+- `LibrespotDataSource` serves the track as a 16-bit stereo 44.1 kHz **WAV**
+  (`Content-Type: audio/wav`, so the WAV extractor goes first). Opening it at
+  byte `p` calls `LibrespotSession.ensureReady` (starts the engine on first
+  use; reconnects a dropped session), `LibrespotPcm.begin(uri, p - 44)` and
+  `NativeBridge.loadQueue([uri], positionMs)`, then waits for the engine's
+  answer. The header states the length Spotify gives the track and the stream
+  is exactly that long (padded with silence or cut by a few ms), so ExoPlayer
+  knows the duration and seeks by reopening at a byte offset, which is a seek
+  in the engine (librespot keeps the decoder when the same track is loaded
+  again). Closing the source pauses the engine.
+- `LibrespotPcm` is the object the Rust sink writes to (it replaces phase A's
+  `LibrespotAudioOutput` AudioTrack). A bounded ring buffer (~12 s) blocks the
+  sink when full, which paces the decoder to ExoPlayer's reading. Before the
+  first packet after each track start or seek the sink calls
+  `mark(uri, positionMs, durationMs)` (set on librespot's player thread in
+  `start_playback` / `handle_command_seek`, patch in
+  `vendor/librespot-playback/src/player.rs`, `PlayMark`), so the buffer keeps
+  only the packets the reader asked for, lined up to the exact byte, and
+  drops the tail of whatever was playing before. A song whose audio stops for
+  10 s is asked for again from the same place (up to three times); a song
+  that ends a little short is padded.
+- Engine (`engine.rs`): **direct mode** (`set_direct`, `NativeBridge.setDirect`)
+  sends every load, play, pause and seek straight to the player, never through
+  Spirc, and ignores "another device is playing". The Connect device is kept
+  hidden (`setConnectHidden(true)`): BitChord's player owns the queue, so a
+  device other clients could start music on would decode into nothing.
+  Publishing "<phone> (BitChord Spot)" as a Connect device was not cheap and
+  was left out. Listening history is still reported from player events
+  (`events.rs`). Trailing-silence early end and skip fades are off, and the
+  crossfade is 0: the PCM is the song as decoded, with librespot's loudness
+  normalisation (Square's default).
+- Premium: `build_bundle` refuses a non-Premium account
+  (`"premium account required"`). `LibrespotSession` then drops the playback
+  sign-in (as Square does), says "Playing music needs Spotify Premium..." on
+  the notice strip above the mini player (`LibrespotSession.messages`,
+  collected in `MainActivity`), and throws `AccountProblem`; `recoverFrom`
+  pauses on it instead of skipping through the queue. Not signed in to
+  playback gives "Sign in to play first...". `unavailable` and Spotify
+  refusing audio keys (`key_refused`) have their own notices.
+- Spotify tracks get no AutoPlay batch (`youtubeSeedFor` returns null for
+  `spotify:` ids) and no read-ahead (`AudioCache.prefetchQueue` skips them).
+  "Start radio" plays the song on its own.
+
+For phase D: the audio processors (equaliser, loudness, spatial, transition
+filter) already sit in the path, because the PCM goes through
+`DefaultAudioSink`. Crossfade/Automix use `PlaybackService`'s two ExoPlayers
+(A/B): the engine has one librespot player, and `LibrespotPcm` serves one
+reader at a time (a new read supersedes the old one), so two Spotify tracks
+decoding at once for a crossfade needs either the outgoing track fully
+buffered before the incoming one opens, or a second librespot `Player` on the
+same session feeding a second buffer.
 
 ## 10. What is switched off (in place)
 
@@ -509,12 +541,12 @@ controls that have no Spotify equivalent (e.g. music-video toggle, dislike).
   Local music) drop out through `SettingsCategory.available`, which `shows()`
   also checks, so search can't reach their rows either. Playback's rows all
   drive BitChord's own audio (output, loudness, crossfade, Automix, skip
-  silence, spatial audio, sleep-timer fade, equaliser); shuffle, repeat and
-  autoplay live in the player and go to Spotify.
+  silence, spatial audio, sleep-timer fade, equaliser); shuffle and repeat
+  live in the player. Phase D brings these back now that audio flows through
+  BitChord's player.
 - Stored settings that would start background work (playlist sync, liked-song
   downloads, Automix models) read as off in `AppSettings` whatever was saved.
-- The sleep timer pauses Spotify: `PlaybackService.pauseActiveForSleep()` for
-  a timed one, `SpotifyPlayback.onRemoteState` for "after this song".
+- The sleep timer is BitChord's own again (it pauses BitChord's player).
 - Share sends `open.spotify.com` links (`SpotifyIds.webUrl`).
 - The manifest no longer declares upstream's YouTube Music / youtu.be links,
   Listen Together invites, Share-to-BitChord or "Open with" for audio files.
@@ -538,13 +570,13 @@ controls that have no Spotify equivalent (e.g. music-video toggle, dislike).
   APK upload.
 - Likes go to Spotify (`SpotifyMusicSource.setLiked`: `PUT/DELETE
   /me/library?uris=`, falling back to `/me/tracks?ids=`).
-- `SpotifyRemote` reconnects on its own only while BitChord is on screen;
-  `SpotifyPlayback` keeps the last track when the link drops and replays it on
-  Play if the Spotify app came back empty.
+- The engine reconnects a dropped session the next time a track is opened
+  (`LibrespotSession.ensureReady`), and a song whose audio stalls is asked
+  for again from where it was (`LibrespotDataSource`).
 
 ---
 
-## 12. The librespot core (phase A, built, not yet wired)
+## 12. The librespot core (phase A; wired in phase C)
 
 Ported from Square's `native/` crate and its Kotlin bindings.
 
@@ -560,8 +592,9 @@ Ported from Square's `native/` crate and its Kotlin bindings.
 | `native/src/catalog.rs`, `pathfinder.rs` | Catalogue calls through the access point and Spotify's GraphQL gateway (rootlist, lyrics, canvas, liked songs...). Kept because removing them from `ffi.rs`/`engine.rs` is risky; BitChord Spot browses with the Web API. |
 | `native/vendor/` | `librespot-core`, `-playback`, `-connect` 0.8 with Square's patches (see its README); MIT licence in `LICENSE-librespot`. |
 | `APP/playback/librespot/NativeBridge.kt` | `object NativeBridge` (loads the library, every native call) and `interface NativeEvents`. |
-| `APP/playback/librespot/LibrespotAudioOutput.kt` | The AudioTrack the sink writes to: fades, track-change gate, ducking. Square's stretcher, reverb and own equaliser left out. |
-| `APP/playback/librespot/LibrespotEngine.kt` | Start-up helper: `prepare(context)`, persisted Connect device id, `start(...)`, events as a `SharedFlow`. Nothing calls it yet. |
+| `APP/playback/librespot/LibrespotPcm.kt` | What the sink writes to (phase C; replaced phase A's AudioTrack output): the marked, bounded PCM buffer `LibrespotDataSource` reads. See section 9. |
+| `APP/playback/librespot/LibrespotEngine.kt` | Start-up helper: `prepare(context)`, persisted Connect device id, `start(...)`, events as a `SharedFlow` (also forwarded to `LibrespotPcm`). |
+| `APP/playback/librespot/LibrespotSession.kt`, `LibrespotDataSource.kt` | Engine start / Premium check / notices, and the WAV stream ExoPlayer reads. See section 9. |
 
 Build: `cargoBuild` in `app/build.gradle.kts` runs
 `cargo ndk -t arm64-v8a -P 26 -o app/build/rustJniLibs build --release` in
@@ -572,12 +605,11 @@ Rust with the `aarch64-linux-android` target and cargo-ndk 4.1.2, caches
 `lib/arm64-v8a/libbitchordcore.so`. R8 keep rules are in
 `app/proguard-rules.pro`.
 
-Still to come: the Media3 player over the engine (Square's
-`LibrespotPlayer`), wiring it into `PlaybackService` in place of App Remote.
-The engine's `start(clientId, accessToken, ...)` needs the Client ID the token
-was minted for, or login5 refuses it: start it with
-`SpotifyStreamingAuth.CLIENT_ID` and `SpotifyStreamingAuth.accessToken()`
-(section 13).
+The engine is started by `LibrespotSession` with `SpotifyStreamingAuth.CLIENT_ID`
+and `SpotifyStreamingAuth.accessToken()` (login5 refuses a token minted for
+another Client ID; section 13). Phase C patches: `PlayMark` in
+`vendor/librespot-playback/src/player.rs`, `mark(...)` in `sink.rs`, direct
+mode in `engine.rs` / `ffi.rs` (`nativeSetDirect`).
 
 ---
 
@@ -601,10 +633,9 @@ after its first page instead of offering a YouTube sign-in, and pushes
 `AppRoute.Spotify` once the welcome is done, or on any launch where no Client
 ID was ever saved (once per launch). `BuildConfig.SPOTIFY_CLIENT_ID_PREFILL`
 (dev flavor only, from the `SPOTIFY_CLIENT_ID` secret; empty in prod) only
-prefills the Client ID field. `SpotifyRemote` (App Remote, interim) uses the
-saved Client ID and the loopback redirect. The Spotify Auth library is no
-longer called; it stays in the build beside App Remote until both go.
+prefills the Client ID field. The Spotify Auth library and App Remote left
+the build in phase C.
 
 What the user registers in their own app: Redirect URI
 `http://127.0.0.1:5588/login`, API "Web API". No package name or SHA-1 is
-needed for the Web API (App Remote still needs them until playback moves).
+needed (App Remote, which did need them, is gone).

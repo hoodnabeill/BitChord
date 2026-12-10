@@ -1530,14 +1530,11 @@
     <string name="replay_year_summary_minutes">Minutes listened</string>
     <string name="replay_year_mute">Mute the story</string>
     <string name="replay_year_unmute">Unmute the story</string>
-    <!-- Spotify playback through App Remote (the Spotify app plays the audio) -->
-    <string name="spotify_app_missing">Install the Spotify app to play music. BitChord plays through it.</string>
-    <string name="spotify_app_logged_out">Log in to the Spotify app, then try again.</string>
-    <string name="spotify_app_not_authorized">Spotify hasn\'t allowed BitChord to control playback yet. Open BitChord again to allow it.</string>
-    <string name="spotify_app_outdated">Update the Spotify app to play from BitChord.</string>
-    <string name="spotify_app_offline">Spotify is offline. Connect to the internet and try again.</string>
-    <string name="spotify_app_unreachable">Couldn\'t reach the Spotify app. Open it once, then try again.</string>
+    <!-- Spotify playback through librespot, inside BitChord's own player -->
     <string name="spotify_session_ended">Your Spotify session ended. Sign in to Spotify again.</string>
-    <string name="spotify_play_failed">Spotify couldn\'t play that. Playing on demand needs Spotify Premium.</string>
-    <string name="spotify_queue_read_only">Spotify doesn\'t let other apps change its queue. Add songs with Add to queue instead.</string>
+    <string name="spotify_premium_required">Playing music needs Spotify Premium. This Spotify account is on Spotify Free.</string>
+    <string name="spotify_play_sign_in">Sign in to play first: Settings, Account &amp; integrations, Spotify.</string>
+    <string name="spotify_play_unreachable">Couldn\'t reach Spotify to play that. Check the connection and try again.</string>
+    <string name="spotify_track_unavailable">Spotify can\'t play this song here.</string>
+    <string name="spotify_key_refused">Spotify refused to play this song on this account.</string>
 </resources>

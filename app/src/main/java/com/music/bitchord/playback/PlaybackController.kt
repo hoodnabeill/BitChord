@@ -8,10 +8,10 @@ import kotlinx.coroutines.flow.StateFlow
  * shuffle and repeat, and what is playing as a [StateFlow].
  *
  * This is the seam between the UI and whatever actually plays the music.
- * [MediaControllerPlayback] is the only implementation today: it drives
- * [PlaybackService] through a Media3 `MediaController`. A Spotify App Remote
- * implementation is meant to slot in here without the player screens
- * changing.
+ * [MediaControllerPlayback] is the only implementation: it drives
+ * [PlaybackService] through a Media3 `MediaController`. Spotify tracks play
+ * through it like any other, decoded by librespot inside the service (see
+ * `playback/librespot/`).
  *
  * Every command is a no-op while nothing is connected.
  */

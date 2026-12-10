@@ -8,19 +8,17 @@ machine, so nothing here was tapped).
 
 **Before you start**
 
-- Spotify app installed and signed in to the same account, **Premium** (App
-  Remote's on-demand play needs it).
+- A Spotify **Premium** account (librespot only streams for Premium; a Free
+  account gets the notice in 4.9). The Spotify app is **not** needed.
 - The account is on the allow-list of the app in the Spotify developer
   dashboard (Development Mode apps only answer allow-listed users; everyone
   else gets 403 on every Web API call).
 - Your own developer app at developer.spotify.com has the Redirect URI
   `http://127.0.0.1:5588/login` and "Web API" ticked (the setup page walks
-  through it). Until playback moves onto librespot, App Remote also needs the
-  Android package `com.hood.bitchordspot` with the SHA-1 of the fixed debug
-  keystore registered in that app.
+  through it). Then "Sign in to play" (step 2 of the page) for playback.
 
 Column **Phone** says whether the item can only be checked on a real phone
-(everything that involves the Spotify app, the network or the OS lifecycle).
+(everything that involves playback, the network or the OS lifecycle).
 The rest is covered by the unit tests CI runs on every push.
 
 ---
@@ -83,19 +81,24 @@ Code: `SpotifyMusicSource.req`, `data/spotify/SpotifyRetry.kt`.
 ## 4. Playing from each screen
 
 Every one of these goes through `MainActivity.playFrom` / `play` /
-`playRadio` / `startRadio` into `SpotifyPlayback.playList`.
+`playRadio` / `startRadio` into BitChord's own player (`PlaybackService`), as
+for any other track. Spotify tracks are opened by
+`librespot/LibrespotDataSource`, which starts the engine on first use
+(`LibrespotSession`) and has librespot decode the track into a WAV stream.
 
 | # | Do this | Expect | Phone |
 |---|---|---|---|
-| 4.1 | Home: tap a track in "Your top tracks", then a card in "Your playlists" / "Your albums" and play from the page. | The Spotify app starts the track within a couple of seconds; mini player shows it at once (loading), then playing. | yes |
-| 4.2 | Album page: tap track 5. | Track 5 plays; Next goes to track 6 (album played as its Spotify context). | yes |
+| 4.1 | Home: tap a track in "Your top tracks", then a card in "Your playlists" / "Your albums" and play from the page. | Sound within a couple of seconds (the first play also starts the engine: a few seconds more); mini player shows the track at once (loading), then playing, with the right duration. | yes |
+| 4.2 | Album page: tap track 5. | Track 5 plays; Next goes to track 6, Previous to 4. Seek bar drags and taps land where expected. | yes |
 | 4.3 | Your own playlist: tap a track. | Same as 4.2, in playlist order. A playlist you don't own shows "Spotify only shares the songs of playlists you own or collaborate on." | yes |
-| 4.4 | Liked Songs: tap a track. | Plays inside your Liked Songs context. | yes |
-| 4.5 | Artist page: tap one of the artist's songs. | Plays, Next follows the artist's song list (handed to Spotify as a URI list). | yes |
-| 4.6 | Search: tap a track result, tap an album / artist / playlist result. | Track plays on its own and Spotify continues with its autoplay; the others open their pages. | yes |
+| 4.4 | Liked Songs: tap a track. | Plays, then carries on through Liked Songs. | yes |
+| 4.5 | Artist page: tap one of the artist's songs. | Plays, Next follows the artist's song list. | yes |
+| 4.6 | Search: tap a track result, tap an album / artist / playlist result. | The track plays on its own (no AutoPlay batch: there is no Spotify station for this app); the others open their pages. | yes |
 | 4.7 | History page: tap a track. | Plays from the recently played list. | yes |
-| 4.8 | Page **Play** and **Shuffle** buttons. | Shuffle turns Spotify's shuffle on before the list starts; Play turns it off. | yes |
-| 4.9 | Spotify Free account. | Notice: "Spotify couldn't play that. Playing on demand needs Spotify Premium." Nothing crashes. | yes |
+| 4.8 | Page **Play** and **Shuffle** buttons; shuffle and repeat (off / all / one) in the player. | BitChord's own shuffle and repeat, as with any queue. Repeat one plays the song again from the start without a gap of more than a moment. | yes |
+| 4.9 | Spotify Free account. | Notice above the mini player: "Playing music needs Spotify Premium. This Spotify account is on Spotify Free." Playback stops on that track (no skipping through the queue); the Spotify page offers "Sign in to play" again. Nothing crashes. | yes |
+| 4.12 | Let a track play to its end, and the next. | No gap or click between them, and no bit of the old song at the start of the new one. | yes |
+| 4.13 | A song Spotify can't play in your country (greyed out in the Spotify app). | Notice "Spotify can't play this song here."; the player skips to the next. | yes, hard to find |
 | 4.10 | Like heart in the player / song menu. | Heart fills and the track shows up in Liked Songs in Spotify. Un-like removes it and drops the row from an open Liked Songs page. A 429 waits out `Retry-After` first; if Spotify still refuses, the heart goes back. | yes |
 | 4.11 | Web API objects to BitChord's models (tracks, albums, playlist `item`/`track` entries, nulls, local files, episodes, search, queue). | Unit tests `SpotifyMappersTest`. | no |
 
@@ -110,54 +113,42 @@ Fixed in this pass:
 
 | # | Do this | Expect | Phone |
 |---|---|---|---|
-| 5.1 | While something plays, **Add to queue** / **Play next** on a song. | "Added to queue" notice; the track shows up in the Spotify app's queue after the current one. | yes |
-| 5.2 | Add a whole album to the queue. | Up to 100 tracks queued in order. With nothing loaded in Spotify, the album starts playing instead. | yes |
-| 5.3 | Open the queue sheet after playing an album from BitChord. | The album, with the current track marked. Tap a row: playback jumps there. | yes |
-| 5.4 | Start music in the Spotify app itself, then open BitChord's queue sheet. | Current track then Spotify's upcoming tracks (`GET /me/player/queue`). | yes |
-| 5.5 | Swipe to remove, drag to reorder, clear queue. | Notice "Spotify doesn't let other apps change its queue..."; rows settle back. | yes |
+| 5.1 | While something plays, **Add to queue** / **Play next** on a song. | "Added to queue" notice; the song appears in BitChord's queue sheet in the right place and plays there. | yes |
+| 5.2 | Add a whole album to the queue. | All its tracks queued in order. On a silent player, the album starts. | yes |
+| 5.3 | Open the queue sheet after playing an album. | The album, with the current track marked. Tap a row: playback jumps there. | yes |
+| 5.4 | Swipe to remove, drag to reorder, clear queue, Undo. | Work as in BitChord (the queue is BitChord's own now). | yes |
 
-Code: `SpotifyPlayback.enqueue` / `enqueueAll` / `jumpTo` / `publish`.
+Code: BitChord's own queue in `PlaybackService` / `PlayerConnection`.
 
 ## 6. Background and foreground
 
 | # | Do this | Expect | Phone |
 |---|---|---|---|
-| 6.1 | Play an album, press Home, wait for a few tracks. | Music carries on in order (it is a Spotify context, Spotify plays it). Lock screen and notification are the Spotify app's; BitChord shows no second notification. | yes |
-| 6.2 | Play a search result list (ad-hoc list), background BitChord. | Carries on: the list was handed to Spotify as URIs. | yes |
-| 6.3 | Come back to BitChord after skipping tracks from the lock screen. | Mini player and now-playing show the track Spotify is on, at the right position. | yes |
-| 6.4 | Sleep timer (timed and "after this song"). | Spotify pauses at the right moment. | yes |
+| 6.1 | Play an album, press Home, wait for a few tracks. | Music carries on in order. BitChord's own notification and lock-screen controls show the track with its cover; play/pause/next/previous there work. | yes |
+| 6.2 | Lock the phone for 15 minutes with music playing. | Carries on without stopping. | yes |
+| 6.3 | Headset / Bluetooth buttons; unplugging headphones. | Play/pause/next work; unplugging pauses (BitChord's own behaviour). | yes |
+| 6.4 | Sleep timer (timed and "after this song"). | BitChord's player pauses at the right moment. | yes |
+| 6.5 | Pause for 20 minutes, then play. | Resumes where it was (the engine reconnects first if its session dropped: a few seconds' wait at most). | yes |
 
-Code: `rememberSpotifyPlayback` (connects on every return to the
-foreground), `SpotifyRemote`, `PlaybackService.onUpdateNotification`.
+Code: `PlaybackService` (Media3 session and notification, no longer held
+back), `librespot/LibrespotPcm` (the buffer that paces the decoder).
 
-## 7. Spotify app killed
+## 7. Engine and sign-in
 
 | # | Do this | Expect | Phone |
 |---|---|---|---|
-| 7.1 | With BitChord open and music playing, swipe the Spotify app away (or force-stop it). | Mini player keeps the last track, paused at the point it reached, also after Spotify reconnects with nothing loaded. BitChord reconnects within a few seconds (back-off 2 s, 4 s, ... up to 60 s), which starts the Spotify app again. | yes |
-| 7.2 | Then tap Play. | If Spotify came back with the track loaded, it resumes. If it came back empty, BitChord plays the same track again (in its album / list) and seeks back to where it stopped. | yes |
-| 7.3 | With BitChord in the background, swipe Spotify away. | Spotify stays closed. BitChord does not start it again until you open BitChord or press a control. | yes |
-| 7.4 | Uninstall the Spotify app, open BitChord. | Notice: the Spotify app is missing. Reinstall it, come back to BitChord: it connects without restarting BitChord. | yes |
-| 7.5 | Log out of the Spotify app. | Notice that the Spotify app is logged out when you try to play. | yes |
-
-Fixed in this pass:
-- When the link dropped, the mini player and queue went blank (the comment
-  said the last track stays; the code dropped it). The last track now stays,
-  stopped.
-- Play after Spotify was killed only sent `resume`, which does nothing when
-  Spotify restarts with no track loaded. It now replays the shown track.
-- Reconnect attempts kept running with BitChord in the background, so
-  BitChord restarted the Spotify app every minute after you swiped it away.
-  Background reconnects are now skipped; foreground or the next command
-  reconnects.
+| 7.1 | Sign out of playback (Spotify page), then tap a track. | Notice "Sign in to play first: Settings, Account & integrations, Spotify."; nothing plays, no skipping through the queue. | yes |
+| 7.2 | Force-stop BitChord Spot, open it, play. | Plays without signing in again (the engine logs in with the credential it kept in `files/librespot`). | yes |
+| 7.3 | Check the account's devices in another Spotify client while BitChord plays. | No "BitChord Spot" device is listed: the Connect device is kept hidden (BitChord's player, not Spotify Connect, owns the queue). | yes |
+| 7.4 | Logcat tag `bitchordcore` / `LibrespotSession` on first play. | "engine started", then librespot loading the track. | yes |
 
 ## 8. Airplane mode / offline
 
 | # | Do this | Expect | Phone |
 |---|---|---|---|
 | 8.1 | Airplane mode on, open Home, Library, a playlist, search. | "No internet connection" on each page (was the raw exception text for timeouts and refused connections). Nothing crashes. | yes |
-| 8.2 | Airplane mode on, play something downloaded in the Spotify app. | App Remote is local, so playback commands still work; the queue sheet and artwork fall back to what is known. | yes |
-| 8.3 | Airplane mode on, play something not downloaded. | The Spotify app answers with its own offline error; BitChord shows "Spotify is offline..." or "Spotify couldn't play that." | yes |
+| 8.2 | Airplane mode on in the middle of a song. | The song plays on as far as it was already fetched/decoded (often to its end), then the player reports an error after about 10 s of silence and three tries; "Couldn't reach Spotify to play that..." | yes |
+| 8.3 | Airplane mode on, play something new. | "Couldn't reach Spotify to play that. Check the connection and try again." Nothing crashes. | yes |
 | 8.4 | Airplane mode off again. | Pull to refresh / reopen a page loads it; the token is refreshed if it expired meanwhile. | yes |
 
 Code: `SpotifyMusicSource.readable`, `SpotifyRetry.isNetworkFailure`,

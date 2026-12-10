@@ -911,7 +911,25 @@ pub fn set_offline_only(only: bool) {
 /// so the device did not look lost, the load went to Connect, and Connect
 /// waited on Spotify for a downloaded track that needed nothing but its file.
 fn player_only() -> bool {
-    OFFLINE.load(Ordering::SeqCst) || OFFLINE_ONLY.load(Ordering::SeqCst) || spirc_lost()
+    DIRECT.load(Ordering::SeqCst)
+        || OFFLINE.load(Ordering::SeqCst)
+        || OFFLINE_ONLY.load(Ordering::SeqCst)
+        || spirc_lost()
+}
+
+/// BitChord Spot: the app drives the player itself, one track at a time.
+///
+/// BitChord's own ExoPlayer owns the queue, the position and the transport;
+/// the engine only decodes the track it is asked for, at the place it is
+/// asked for, into the sink (see sink.rs). Every load, play, pause and seek
+/// then goes straight to the player, the way [`player_only`] already sends
+/// them offline, and nothing is refused because the account is playing on
+/// another device: the listener asked this phone to play.
+static DIRECT: AtomicBool = AtomicBool::new(false);
+
+/// Turns [`DIRECT`] on or off. Set once, before the first load.
+pub fn set_direct(on: bool) {
+    DIRECT.store(on, Ordering::SeqCst);
 }
 
 /// Whether the engine came up with no connection; see [`OFFLINE`].
@@ -2394,6 +2412,9 @@ pub fn playing_here() -> EngineResult<String> {
 }
 
 pub fn play() -> EngineResult<()> {
+    if DIRECT.load(Ordering::SeqCst) {
+        return with_bundle(|e| e.player.play());
+    }
     // Nothing happens here while the music is somewhere else. A play that
     // arrives then is Android's, not the listener's: focus coming back, a
     // service waking. The listener's own play is sent to the device that is
@@ -2419,6 +2440,9 @@ pub fn play() -> EngineResult<()> {
 }
 
 pub fn pause() -> EngineResult<()> {
+    if DIRECT.load(Ordering::SeqCst) {
+        return with_bundle(|e| e.player.pause());
+    }
     // The sound stops here, before anything is asked of the network.
     //
     // A pause is a message to the Connect task, and that task also talks to
@@ -2434,6 +2458,9 @@ pub fn pause() -> EngineResult<()> {
 }
 
 pub fn stop() -> EngineResult<()> {
+    if DIRECT.load(Ordering::SeqCst) {
+        return with_bundle(|e| e.player.stop());
+    }
     // Disconnecting rather than stopping the player: it tells the account this
     // device has given up playback, which is what makes it disappear from the
     // device list instead of lingering as a paused phantom. The fallback does

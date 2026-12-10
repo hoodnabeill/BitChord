@@ -211,6 +211,47 @@ pub static PLAYING_KBPS: std::sync::atomic::AtomicU32 = std::sync::atomic::Atomi
 /// ("OGG" for a stream, the file's own for a download or a local file).
 pub static PLAYING_CODEC: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
 
+/// LOCAL PATCH (BitChord Spot): what the next packets handed to the sink are.
+///
+/// BitChord Spot plays librespot's PCM through its own ExoPlayer, which asks
+/// for a track at a byte position and must be given exactly that track from
+/// exactly there. Events cannot say so: they travel through a channel and a
+/// pump and arrive after the first packets of what they describe. This is set
+/// on the player's own thread, the one that writes to the sink, the moment a
+/// track starts (`start_playback`) and the moment a seek lands, so every packet
+/// written after it belongs to it. The sink reads it before each write and
+/// passes a change on with the audio, in order.
+#[derive(Clone, Debug, Default)]
+pub struct PlayMark {
+    /// Changes with every mark, so the same track at the same place twice is
+    /// still two marks.
+    pub seq: u64,
+    pub uri: String,
+    /// Where the decoder really is, which can differ a little from where it was asked to be.
+    pub position_ms: u32,
+    pub duration_ms: u32,
+}
+
+static PLAY_MARK: std::sync::Mutex<Option<PlayMark>> = std::sync::Mutex::new(None);
+static PLAY_MARK_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// LOCAL PATCH (BitChord Spot): the latest [`PlayMark`], if anything has played.
+pub fn play_mark() -> Option<PlayMark> {
+    PLAY_MARK.lock().ok().and_then(|mark| mark.clone())
+}
+
+fn set_play_mark(track_id: &SpotifyUri, position_ms: u32, duration_ms: u32) {
+    let seq = PLAY_MARK_SEQ.fetch_add(1, Ordering::SeqCst) + 1;
+    if let Ok(mut mark) = PLAY_MARK.lock() {
+        *mark = Some(PlayMark {
+            seq,
+            uri: track_id.to_uri().unwrap_or_default(),
+            position_ms,
+            duration_ms,
+        });
+    }
+}
+
 /// LOCAL PATCH: loudness normalisation on or off, read for every packet, so
 /// the listener's setting is heard at once, as on Soloist, rather than from
 /// the next player built. Upstream fixes it in the player's config.
@@ -3428,6 +3469,13 @@ impl PlayerInternal {
         }
         let audio_item = Box::new(loaded_track.audio_item.clone());
 
+        // LOCAL PATCH (BitChord Spot): see PlayMark.
+        set_play_mark(
+            &track_id,
+            loaded_track.stream_position_ms,
+            loaded_track.duration_ms,
+        );
+
         self.send_event(PlayerEvent::TrackChanged { audio_item });
 
         let position_ms = loaded_track.stream_position_ms;
@@ -3870,16 +3918,20 @@ impl PlayerInternal {
                         ref mut stream_position_ms,
                         ref track_id,
                         play_request_id,
+                        ref duration_ms,
                         ..
                     }
                     | PlayerState::Paused {
                         ref mut stream_position_ms,
                         ref track_id,
                         play_request_id,
+                        ref duration_ms,
                         ..
                     } = self.state
                     {
                         *stream_position_ms = new_position_ms;
+                        // LOCAL PATCH (BitChord Spot): see PlayMark.
+                        set_play_mark(track_id, new_position_ms, *duration_ms);
                         seeked = Some((play_request_id, track_id.clone(), new_position_ms));
                     }
                 }

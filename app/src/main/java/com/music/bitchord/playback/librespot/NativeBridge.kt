@@ -146,6 +146,13 @@ object NativeBridge {
             index,
         )
 
+    /**
+     * BitChord Spot: the app drives the player one track at a time, with no
+     * Connect device in the way; see `engine::set_direct`. Set before the
+     * first load.
+     */
+    fun setDirect(on: Boolean) = nativeSetDirect(on)
+
     fun play() = nativePlay()
     fun pause() = nativePause()
     fun stop() = nativeStop()
@@ -605,6 +612,7 @@ object NativeBridge {
     private external fun nativePrevious()
     private external fun nativeSetShuffle(shuffle: Boolean)
     private external fun nativeSetRepeat(repeatContext: Boolean, repeatTrack: Boolean)
+    private external fun nativeSetDirect(on: Boolean)
     private external fun nativePlay()
     private external fun nativePause()
     private external fun nativeStop()

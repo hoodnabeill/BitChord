@@ -723,6 +723,17 @@ pub extern "system" fn Java_com_music_bitchord_playback_librespot_NativeBridge_n
     librespot_connect::HIDE_DEVICE.store(hidden != 0, std::sync::atomic::Ordering::Relaxed);
 }
 
+/// BitChord Spot: the app drives the player one track at a time; see
+/// `engine::set_direct`.
+#[no_mangle]
+pub extern "system" fn Java_com_music_bitchord_playback_librespot_NativeBridge_nativeSetDirect(
+    _env: JNIEnv,
+    _class: JClass,
+    on: jboolean,
+) {
+    engine::set_direct(on != 0);
+}
+
 /// Rebuilds the player with a new bitrate and crossfade.
 #[no_mangle]
 pub extern "system" fn Java_com_music_bitchord_playback_librespot_NativeBridge_nativeSetQuality(

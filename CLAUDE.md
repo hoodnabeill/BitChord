@@ -23,8 +23,12 @@ clone sits next to this repo in `../Square`).
   `native/`, librespot 0.8 with Square's patches in `native/vendor/`), loaded
   as `libbitchordcore.so` through
   `app/src/main/java/com/music/bitchord/playback/librespot/`. This
-  **reverses** the old "never use librespot" rule. The Spotify App Remote SDK
-  and the need for the Spotify app go away once playback is switched over.
+  **reverses** the old "never use librespot" rule. The engine runs in direct
+  mode and decodes one track at a time into BitChord's **own** ExoPlayer
+  (`LibrespotDataSource` serves the PCM as a WAV stream), so BitChord's media
+  session, notification, queue, seek and audio processors apply. The App
+  Remote SDK and the need for the Spotify app are gone; Spotify Premium is
+  required.
 - BitChord's equaliser, crossfade/Automix and downloads come back once audio
   flows through the app (re-enable them by flipping their `PortFeatures`
   flags, never by redesigning them).
