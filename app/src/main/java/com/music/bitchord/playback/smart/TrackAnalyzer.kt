@@ -296,6 +296,11 @@ class TrackAnalyzer(private val context: Context, private val cache: AudioCache)
      */
     fun request(trackId: String, uri: Uri, durationSeconds: Double) {
         if (trackId.isBlank()) return
+        // BitChord Spot: a Spotify track is decoded by librespot as it plays
+        // and never reaches the song cache this reads, and its id is no
+        // YouTube id to fetch a head for. Left unmeasured, so Automix gives
+        // the pair its no-analysis blend.
+        if (trackId.startsWith("spotify:")) return
         // Before anything else this would spend: [analysisUriFor] alone can put
         // a catalogue match on the network for a track the party will never
         // mix. See [stopped].

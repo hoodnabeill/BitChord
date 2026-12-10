@@ -148,11 +148,43 @@ back), `librespot/LibrespotPcm` (the buffer that paces the decoder).
 |---|---|---|---|
 | 8.1 | Airplane mode on, open Home, Library, a playlist, search. | "No internet connection" on each page (was the raw exception text for timeouts and refused connections). Nothing crashes. | yes |
 | 8.2 | Airplane mode on in the middle of a song. | The song plays on as far as it was already fetched/decoded (often to its end), then the player reports an error after about 10 s of silence and three tries; "Couldn't reach Spotify to play that..." | yes |
-| 8.3 | Airplane mode on, play something new. | "Couldn't reach Spotify to play that. Check the connection and try again." Nothing crashes. | yes |
+| 8.3 | Airplane mode on, play something new that isn't downloaded. | "Couldn't reach Spotify to play that. Check the connection and try again." at once, and the queue moves on (to the next downloaded song, if any). Nothing crashes. | yes |
 | 8.4 | Airplane mode off again. | Pull to refresh / reopen a page loads it; the token is refreshed if it expired meanwhile. | yes |
 
 Code: `SpotifyMusicSource.readable`, `SpotifyRetry.isNetworkFailure`,
 `MainViewModel.friendly`.
+
+## 9. Equaliser, crossfade, Automix (phase D)
+
+| # | Do this | Expect | Phone |
+|---|---|---|---|
+| 9.1 | Settings: the Playback category is listed again; open it. | Output, Bit-perfect output, Loudness, Crossfade, Automix (and its model / performance rows), Skip silence, Sleep timer fade, Spatial audio and Equalizer rows, drawn exactly as upstream BitChord. Miscellaneous has Stop music on close again. | yes |
+| 9.2 | Play a Spotify song, open Equalizer, pick a preset / drag a band. | The sound changes at once (EqualizerProcessor on the decoded PCM). | yes |
+| 9.3 | Crossfade 8 s, Automix off. Play an album, seek to ~20 s before the end of a song. | About 8 s before the end the next song fades in while this one fades out; the title flips halfway. No gap, no stutter, no "Couldn't reach Spotify". Logcat `CrossfadeController`: "arm standard fade=8000ms". | yes |
+| 9.4 | Same, but seek to ~10 s before the end (arms almost at once). | Still a blend, possibly a beat late; never a cut-off outgoing song or an error. | yes |
+| 9.5 | Same, let three or four transitions run in a row with the screen off. | Every one blends; playback never stops. | yes |
+| 9.6 | Automix on (let it fetch its models), play a playlist. | Transitions are blends (Spotify songs get Automix's no-analysis blend: no beat-matching). Nothing is fetched from YouTube for them (no `analysis head` lines for `spotify:` ids in the log). | yes |
+| 9.7 | Loudness normalisation off, then on, across a loud and a quiet song. | Off: levels differ as mastered. On: levels even out from the next song (librespot's normalisation). With "Off on the phone's speaker" on, the speaker plays without it. | yes |
+| 9.8 | Skip silence, Sleep timer with fade, Spatial audio. | Each works as on upstream BitChord. | yes |
+
+## 10. Downloads (phase D)
+
+| # | Do this | Expect | Phone |
+|---|---|---|---|
+| 10.1 | Settings: the Downloads category is back with Download quality and Wi-Fi only. | Quality choices read "160 kbps Ogg Vorbis..." / "320 kbps Ogg Vorbis, Spotify's best" / "No lossless from Spotify here; saved at 320 kbps". Sync downloaded playlists, Download liked songs and Export to Music are not there. | yes |
+| 10.2 | A song's menu: Download. | The row (and the top-bar download button, the Library's Downloads link) are back. The download runs with its ring/notification and finishes; the song shows as downloaded. Logcat `SpotifyDownloads`: "saved spotify:track:... (OGG_VORBIS_320)". | yes |
+| 10.3 | Download a whole album or playlist from its menu. | Tracks download one after another; the Downloads page shows the release with its cover. | yes |
+| 10.4 | Check the files (Android Studio device explorer, or `adb shell run-as com.hood.bitchordspot ls -R files/spotify-downloads`). | `audio/<xx>/<id>` (encrypted, not playable by any other player) and `meta/<xx>/<id>.json`. Nothing in the shared Music folder. | yes |
+| 10.5 | Play a downloaded song online. | Plays at once through BitChord's player (equaliser applies); logcat `bitchordcore` shows it loaded from the download, no CDN fetch. | yes |
+| 10.6 | Airplane mode on, force-stop the app, open it, play from the Downloads page. | Plays (engine starts offline on the downloads); next/previous among downloads work; crossfade between two downloaded songs works. Songs that aren't downloaded are skipped with "Couldn't reach Spotify...". | yes |
+| 10.7 | Airplane mode on mid-song with downloads in the queue. | The current song plays out; downloaded songs that follow play; no 15 s waits between them. | yes |
+| 10.8 | Remove download (song menu or Downloads page). | The song leaves the Downloads page; its `audio` file and `meta` sidecar are both gone; playing it streams again. | yes |
+| 10.9 | Cancel a running download from the download manager. | It stops within a chunk; no "Failed" row is left behind. | yes |
+| 10.10 | Download while a song is playing. | Playback is never interrupted; the download may wait about 12 s after each track start (the core lets playback ask for keys first). | yes |
+| 10.11 | Settings > Downloads quality Standard, download a new song. | Badge on the Downloads page reads "OGG · 160 kbps". | yes |
+
+Code: `download/SpotifyDownloads.kt`, `Downloads.run` / `delete`,
+`Song.toMediaItem`, `LibrespotSession.ensureReady`, `LibrespotPcm`.
 
 ---
 

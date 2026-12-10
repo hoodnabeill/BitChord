@@ -29,9 +29,14 @@ clone sits next to this repo in `../Square`).
   session, notification, queue, seek and audio processors apply. The App
   Remote SDK and the need for the Spotify app are gone; Spotify Premium is
   required.
-- BitChord's equaliser, crossfade/Automix and downloads come back once audio
-  flows through the app (re-enable them by flipping their `PortFeatures`
-  flags, never by redesigning them).
+- BitChord's equaliser, crossfade/Automix, playback settings and downloads
+  are back (phase D) through their `PortFeatures` flags, never by redesigning
+  them. Both crossfade players share the one librespot decoder
+  (`LibrespotPcm` hands it over between reads). Downloads are Square's:
+  `download/SpotifyDownloads.kt` drives `native/src/downloads.rs`, which keeps
+  Spotify's encrypted file plus a sidecar under `filesDir/spotify-downloads`
+  (never decrypted to disk); the engine plays them itself, offline too, so a
+  Spotify track's playback uri is always the engine's (`Song.toMediaItem`).
 - Square re-implements Spotify's protocol against Spotify's Terms of Service;
   BitChord Spot carries the same disclaimer.
 - Not ported from Square: its Liquid Glass UI or any screen's look, YouTube

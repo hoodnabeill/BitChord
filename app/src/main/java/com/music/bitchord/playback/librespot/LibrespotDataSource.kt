@@ -109,6 +109,13 @@ class LibrespotDataSource(context: Context) : BaseDataSource(/* isNetwork = */ t
                 start(dataOffset(position))
                 continue
             }
+            if (n == LibrespotPcm.NEED_ENGINE) {
+                // The other player of a crossfade has the engine, and this one
+                // has played out what it had: ask for the place again, which
+                // waits for the engine to be free (see LibrespotPcm).
+                start(dataOffset(position))
+                continue
+            }
             if (n >= 0) return n
             // The decoder ended a little before the stated length.
             buffer.fill(0, offset, offset + wanted)
@@ -119,6 +126,13 @@ class LibrespotDataSource(context: Context) : BaseDataSource(/* isNetwork = */ t
     /** Loads the track in the engine at PCM offset [dataByte]; returns its length in ms. */
     private fun start(dataByte: Long): Long {
         LibrespotSession.ensureReady(app)
+        // Asked again (a stall, or the engine taken by the other player):
+        // the old read goes first, without pausing the engine for it.
+        val previous = readId
+        if (previous != 0L) {
+            readId = 0L
+            LibrespotPcm.end(previous)
+        }
         val id = LibrespotPcm.begin(trackUri, dataByte)
         readId = id
         try {
@@ -131,7 +145,9 @@ class LibrespotDataSource(context: Context) : BaseDataSource(/* isNetwork = */ t
             return LibrespotPcm.awaitStart(id, START_TIMEOUT_MS)
         } catch (unavailable: LibrespotPcm.Unavailable) {
             finishRead()
-            LibrespotSession.say(R.string.spotify_song_not_playable)
+            LibrespotSession.say(
+                if (LibrespotSession.offline) R.string.spotify_play_unreachable else R.string.spotify_song_not_playable,
+            )
             throw com.music.bitchord.data.innertube.StreamResolver.PermanentlyUnplayableException(
                 unavailable.message ?: "Spotify can't play $trackUri",
             )
@@ -139,6 +155,11 @@ class LibrespotDataSource(context: Context) : BaseDataSource(/* isNetwork = */ t
             finishRead()
             LibrespotSession.say(R.string.spotify_play_unreachable)
             throw IOException("Spotify didn't start $trackUri", stalled)
+        } catch (superseded: LibrespotPcm.Superseded) {
+            // The other player took the engine before this read got going;
+            // ExoPlayer asks again after its retry delay.
+            finishRead()
+            throw superseded
         } catch (refused: IllegalStateException) {
             // The engine's own error, as NativeBridge reports it.
             finishRead()

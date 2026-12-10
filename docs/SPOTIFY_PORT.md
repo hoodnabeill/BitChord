@@ -24,8 +24,9 @@ Spotify library underneath.
   `libbitchordcore.so` and driven from `APP/playback/librespot/`. It decodes
   into BitChord's own ExoPlayer (section 9), so the media session,
   notification, queue and audio processors are BitChord's. Spotify Premium is
-  required. BitChord's equaliser, crossfade/Automix and downloads come back
-  in phase D by flipping their `PortFeatures` flags.
+  required. BitChord's equaliser, crossfade/Automix, playback settings and
+  downloads came back in phase D by flipping their `PortFeatures` flags
+  (section 14).
 
 Only the phone app (`:app`, `dev` flavor, applicationId `com.hood.bitchordspot`)
 matters. `:tv`, `:wearos`, `web/`, `backend/` and the desktop target are out of
@@ -507,7 +508,7 @@ How a Spotify track reaches ExoPlayer:
   was left out. Listening history is still reported from player events
   (`events.rs`). Trailing-silence early end and skip fades are off, and the
   crossfade is 0: the PCM is the song as decoded, with librespot's loudness
-  normalisation (Square's default).
+  normalisation when BitChord's Loudness row is on (section 14).
 - Premium: `build_bundle` refuses a non-Premium account
   (`"premium account required"`). `LibrespotSession` then drops the playback
   sign-in (as Square does), says "Playing music needs Spotify Premium..." on
@@ -520,40 +521,30 @@ How a Spotify track reaches ExoPlayer:
   `spotify:` ids) and no read-ahead (`AudioCache.prefetchQueue` skips them).
   "Start radio" plays the song on its own.
 
-For phase D: the audio processors (equaliser, loudness, spatial, transition
-filter) already sit in the path, because the PCM goes through
-`DefaultAudioSink`. Crossfade/Automix use `PlaybackService`'s two ExoPlayers
-(A/B): the engine has one librespot player, and `LibrespotPcm` serves one
-reader at a time (a new read supersedes the old one), so two Spotify tracks
-decoding at once for a crossfade needs either the outgoing track fully
-buffered before the incoming one opens, or a second librespot `Player` on the
-same session feeding a second buffer.
-
-Concretely, the risk phase D must close: with crossfade armed, the active
-ExoPlayer may already be preloading the next Spotify track gaplessly when the
-standby ExoPlayer opens that same track for the fade. The standby's
-`LibrespotPcm.begin()` then takes over the only reader, and the active
-player's preload is cut off. Phase D needs either a second librespot `Player`
-plus a second `LibrespotPcm` buffer (one per ExoPlayer), or to stop the active
-player from preloading Spotify tracks while crossfade/Automix is on.
+Phase D (section 14) shares this one decoder between BitChord's two
+crossfade players and adds downloads.
 
 ## 10. What is switched off (in place)
 
-- **`APP/PortFeatures.kt`** – one object of `false` flags: `downloads`,
-  `equalizer`, `automix`, `musicVideo`, `audioPipeline`, `youtubeSettings`,
-  `listenTogether`, `localMusic`, `upstreamUpdates`. Each hides its feature at
-  the entry point (settings row or category, menu row, library link, top-bar
-  button, player surface, the search source switcher); the code behind stays
-  and comes back if the flag is turned on.
-- Settings categories with nothing left on Spotify (Downloads, Playback,
-  Local music) drop out through `SettingsCategory.available`, which `shows()`
-  also checks, so search can't reach their rows either. Playback's rows all
-  drive BitChord's own audio (output, loudness, crossfade, Automix, skip
-  silence, spatial audio, sleep-timer fade, equaliser); shuffle and repeat
-  live in the player. Phase D brings these back now that audio flows through
-  BitChord's player.
-- Stored settings that would start background work (playlist sync, liked-song
-  downloads, Automix models) read as off in `AppSettings` whatever was saved.
+- **`APP/PortFeatures.kt`** – one object of flags. On since phase D:
+  `downloads`, `equalizer`, `automix`, `playbackSettings`. Off: `musicVideo`,
+  `audioPipeline` (YouTube stream quality, sources, Dolby Atmos, the song
+  cache, codec stats, revert/upgrade quality, copy log), `downloadSync`
+  (playlist sync and liked-song downloads, which read YouTube Music),
+  `musicFolderExport` (Spotify downloads stay encrypted in app storage),
+  `youtubeSettings`, `listenTogether`, `localMusic`, `upstreamUpdates`. Each
+  hides its feature at the entry point (settings row or category, menu row,
+  library link, top-bar button, player surface, the search source switcher);
+  the code behind stays and comes back if the flag is turned on.
+- Settings categories switched off as a whole drop out through
+  `SettingsCategory.available`, which `shows()` also checks, so search can't
+  reach their rows either: only Local music now. Downloads (quality, Wi-Fi
+  only) and Playback (output, bit-perfect USB, loudness, crossfade, Automix,
+  skip silence, spatial audio, sleep-timer fade, equaliser) are back, and so
+  is Stop music on close.
+- Stored settings that would start background work from YouTube Music
+  (playlist sync, liked-song downloads) or export to Music read as off in
+  `AppSettings` whatever was saved.
 - The sleep timer is BitChord's own again (it pauses BitChord's player).
 - Share sends `open.spotify.com` links (`SpotifyIds.webUrl`).
 - The manifest no longer declares upstream's YouTube Music / youtu.be links,
@@ -596,7 +587,7 @@ Ported from Square's `native/` crate and its Kotlin bindings.
 | `native/src/engine.rs` | Session, player, Spirc (Connect device), queue, reconnects, quality, crossfade. Events go to `NativeEvents.onEvent(type, uri, positionMs)`. |
 | `native/src/sink.rs` | librespot sink that hands 16-bit PCM to the Kotlin output's `write(ByteBuffer, size, rate, channels)` (and `start()`, `stop()`, `writeVoice(...)`). |
 | `native/src/remote.rs`, `events.rs` | Spotify Connect publishing (other devices see and control this phone) and listening-history events. |
-| `native/src/downloads.rs` | Encrypted downloads (kept encrypted on disk, played by the engine). |
+| `native/src/downloads.rs` | Encrypted downloads (kept encrypted on disk, played by the engine). Driven by `APP/download/SpotifyDownloads.kt` since phase D (section 14). |
 | `native/src/catalog.rs`, `pathfinder.rs` | Catalogue calls through the access point and Spotify's GraphQL gateway (rootlist, lyrics, canvas, liked songs...). Kept because removing them from `ffi.rs`/`engine.rs` is risky; BitChord Spot browses with the Web API. |
 | `native/vendor/` | `librespot-core`, `-playback`, `-connect` 0.8 with Square's patches (see its README); MIT licence in `LICENSE-librespot`. |
 | `APP/playback/librespot/NativeBridge.kt` | `object NativeBridge` (loads the library, every native call) and `interface NativeEvents`. |
@@ -647,3 +638,75 @@ the build in phase C.
 What the user registers in their own app: Redirect URI
 `http://127.0.0.1:5588/login`, API "Web API". No package name or SHA-1 is
 needed (App Remote, which did need them, is gone).
+
+---
+
+## 14. Equaliser, crossfade, Automix and downloads (phase D)
+
+The flags in `PortFeatures` (section 10) are flipped back; nothing was
+redrawn. What makes each one work on Spotify audio:
+
+- **Equaliser, spatial audio, skip silence, output and bit-perfect USB:**
+  nothing to do. They are processors and sinks on BitChord's ExoPlayers,
+  and the PCM `LibrespotDataSource` serves goes through them like any
+  other track.
+- **Loudness normalisation:** BitChord's own loudness stage has no figure for
+  a Spotify track (`StreamResolver.loudnessDbFor` is YouTube's), so the two
+  Loudness rows drive librespot's normalisation instead
+  (`LibrespotSession.applyLoudness` → `NativeBridge.setNormalisation`, +5 dB
+  pregain as in Square), read at every track start; "Off on the phone's
+  speaker" follows `AudioOutputStatus.routeKind`.
+- **Crossfade and Automix** run on `PlaybackService`'s two ExoPlayers
+  (`CrossfadeController`): the incoming track is opened on the standby
+  player while the outgoing one plays out, and the outgoing player may also
+  be preloading the next track. There is one librespot player, so
+  `LibrespotPcm` now keeps one `Read` (with its own ~12 s buffer) per open
+  data source and gives the decoder to one of them at a time, the `owner`.
+  A new read waits up to 6 s for the owner to be done with it: its whole song
+  decoded, or its player not taking audio for 750 ms (its buffer is full).
+  A read that loses the decoder plays out what it buffered; when its player
+  wants more, `read` answers `NEED_ENGINE` and `LibrespotDataSource` asks
+  for its place again (`start`), which waits the same way. At a plain
+  crossfade the outgoing track is normally decoded to its end before the
+  standby arms (fade + 4 s before the end), so the hand-over is immediate.
+  `end` does not pause the engine while another read is waiting for it.
+- **Automix analysis** reads the song cache (`TrackAnalyzer`), which Spotify
+  audio never enters, so Spotify ids are skipped (`TrackAnalyzer.request`,
+  `AudioCache.requestAnalysisHead`) and a Spotify pair gets Automix's
+  no-analysis blend (the fixed-length equal-power crossfade). Feeding it
+  Spotify's own analysis (`NativeBridge.tracksMixAnalysis`, as Square's
+  Automix does) is a possible follow-up.
+- **Downloads** (`APP/download/SpotifyDownloads.kt`): `Downloads.run` hands a
+  `spotify:` track to `SpotifyDownloads.fetch`, which starts the engine
+  (`LibrespotSession.ensureReady`), sets the download root
+  (`filesDir/spotify-downloads`, also set before every engine start) and
+  calls `NativeBridge.downloadTrack` (Square's `downloads.rs`, unchanged):
+  the file exactly as Spotify's CDN serves it, still encrypted, under
+  `audio/<xx>/<id>`, plus `meta/<xx>/<id>.json` with its key and metadata.
+  Never decrypted to disk. One download at a time; progress comes from the
+  engine's `download_progress` events; a cancel reaches the core through
+  `NativeBridge.cancelDownload`; Spotify refusing keys is waited out twice
+  (15 s). Download quality: Standard 160 kbps, High and Lossless 320 kbps
+  (Spotify serves this app no lossless file); the quality descriptions say so.
+  The record in `Downloads.saved` names the encrypted file (`file://`), so
+  "is it here?", the Downloads page, collections and Remove download work
+  as before; Remove also deletes the sidecar (`NativeBridge.removeDownload`).
+  The cover is kept with `MediaTagger.persistArtwork` for offline display.
+- **Playing a download:** `Song.toMediaItem` always gives a `spotify:` track
+  the engine's `bitchord://watch?v=spotify:…` uri, downloaded or not. The
+  engine's player looks the track up in the download root on every load
+  (`DownloadLookup` patch) and decodes the local file through the same path
+  into `LibrespotPcm`, so the equaliser and crossfade apply offline too.
+  With the root set, songs heard to their end are also kept playable offline
+  from librespot's audio cache (`downloads::remember_heard`).
+- **Offline:** `LibrespotSession` checks the network at every track start
+  (`ConnectivityManager`) and tells the engine (`setNetworkGone`,
+  `setOfflineOnly`). With no network the engine starts on the downloads
+  alone (`build_offline_bundle`; the playback token is not refreshed when the
+  engine's kept credential exists), a dropped session is not reconnected,
+  and a song that isn't downloaded fails at once with "Couldn't reach
+  Spotify to play that" and the queue moves on to the next.
+- **Still off:** music videos, YouTube stream quality/sources/Atmos, the song
+  cache and codec stats, background download sync and liked-song downloads
+  (they read YouTube Music), exporting to the Music folder, Listen Together,
+  YouTube-only options, local music.

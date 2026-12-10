@@ -519,8 +519,8 @@ fun SettingsScreen(
             // above lists that as the module's own row now. Lossless itself is no
             // longer a setting at all — see
             // [SourceResolver.requestForNow][com.music.bitchord.data.sources.SourceResolver.requestForNow].
-            // Stream quality, sources and Dolby Atmos choose what BitChord's own
-            // player fetches; the Spotify app plays instead. See PortFeatures.
+            // Stream quality, sources and Dolby Atmos choose what BitChord
+            // fetches from YouTube; Spotify's stream is librespot's. See PortFeatures.
             if (PortFeatures.audioPipeline) SearchableSettingsGroup(search, header = stringResource(R.string.audio_quality)) {
                 val sourceTitle = stringResource(R.string.source)
                 val sourceSubtitle = stringResource(R.string.sources_subtitle)
@@ -646,7 +646,8 @@ fun SettingsScreen(
                 )
             }
             val exportDownloadsTitle = stringResource(R.string.export_compatible_downloads)
-            row(exportDownloadsTitle, "music folder") {
+            // A Spotify download stays encrypted in the app's own storage. See PortFeatures.
+            if (PortFeatures.musicFolderExport) row(exportDownloadsTitle, "music folder") {
                 SettingsSubRow(
                     title = exportDownloadsTitle,
                     checked = exportDownloads,
@@ -655,7 +656,8 @@ fun SettingsScreen(
                 )
             }
             val syncPlaylistsTitle = stringResource(R.string.sync_downloaded_playlists)
-            row(syncPlaylistsTitle, "playlist", "new songs", "background", "automatic") {
+            // The background sync reads YouTube Music. See PortFeatures.
+            if (PortFeatures.downloadSync) row(syncPlaylistsTitle, "playlist", "new songs", "background", "automatic") {
                 SettingsSubRow(
                     title = syncPlaylistsTitle,
                     checked = syncDownloadedPlaylists,
@@ -664,7 +666,7 @@ fun SettingsScreen(
                 )
             }
             val downloadLikedTitle = stringResource(R.string.download_liked_songs)
-            row(downloadLikedTitle, "liked", "favorites", "offline", "automatic") {
+            if (PortFeatures.downloadSync) row(downloadLikedTitle, "liked", "favorites", "offline", "automatic") {
                 SettingsSubRow(
                     title = downloadLikedTitle,
                     checked = downloadLikedSongs,
@@ -1732,8 +1734,8 @@ fun SettingsScreen(
                 )
             }
             val stopMusicOnCloseTitle = stringResource(R.string.stop_music_on_close)
-            // Stops BitChord's own player; the Spotify app plays on regardless.
-            if (PortFeatures.audioPipeline) row(stopMusicOnCloseTitle, "notification", "background") {
+            // Stops BitChord's own player, which is what plays Spotify now.
+            if (PortFeatures.playbackSettings) row(stopMusicOnCloseTitle, "notification", "background") {
                 SettingsRow(
                     icon = SfIcons.MusicOff,
                     title = stopMusicOnCloseTitle,
@@ -3088,17 +3090,17 @@ enum class SettingsCategory(@param:StringRes val title: Int) {
         }
 
     /**
-     * False for a category with nothing left in it on Spotify: Downloads;
-     * Playback, whose rows all drive BitChord's own audio pipeline (output,
-     * loudness, crossfade, Automix, skip silence, spatial audio, the sleep
-     * timer's volume fade, the equaliser); and Local music, which only BitChord's
-     * own player can play. Its row on the main page is left out, as is its
-     * group. See [PortFeatures].
+     * False for a category this build switches off as a whole. Downloads and
+     * Playback (output, loudness, crossfade, Automix, skip silence, spatial
+     * audio, the sleep timer's volume fade, the equaliser) are back now that
+     * Spotify plays through BitChord's own player; Local music is not part of
+     * the port. Its row on the main page is left out, as is its group. See
+     * [PortFeatures].
      */
     val available: Boolean
         get() = when (this) {
             DOWNLOADS -> PortFeatures.downloads
-            PLAYBACK -> PortFeatures.audioPipeline
+            PLAYBACK -> PortFeatures.playbackSettings
             LOCAL_MUSIC -> PortFeatures.localMusic
             else -> true
         }

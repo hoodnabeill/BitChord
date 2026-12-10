@@ -884,7 +884,10 @@ fun Song.toMediaItem(): MediaItem {
     // leaves that path unguarded.
     val offlineUri = localUri?.takeUnless(Downloads::isMissingLocalFile)
         ?: Downloads.verifiedSavedUri(videoId)
-    val uriString = offlineUri ?: when {
+    // A Spotify track always plays through the engine (librespot/LibrespotDataSource),
+    // downloaded or not: a download is Spotify's encrypted file, which the engine
+    // finds and decodes by itself and nothing else can read. See SpotifyDownloads.
+    val uriString = if (videoId.startsWith("spotify:")) "bitchord://watch?v=$videoId${matchQuery()}" else offlineUri ?: when {
         videoId.startsWith("content://") || videoId.startsWith("file://") -> videoId
         // Title, artist and runtime ride along in the URI because they are what
         // a cross-source match is made on, and the resolver runs on ExoPlayer's

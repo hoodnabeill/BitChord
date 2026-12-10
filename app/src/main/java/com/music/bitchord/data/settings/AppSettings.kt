@@ -118,13 +118,15 @@ enum class DownloadQuality(
     /** Whether a source's bit-exact file is worth keeping, or a transcode will do. */
     val keepsLossless: Boolean,
 ) {
-    STANDARD(128, "Standard", "~128 kbps Opus · fits more on the device", "~4 MB", false),
-    HIGH(Int.MAX_VALUE, "High", "Best audio on offer; source quality first", "~8 MB", false),
+    // BitChord Spot: what a Spotify download is (download/SpotifyDownloads.kt).
+    // Spotify serves this app no lossless file, so Lossless saves its best.
+    STANDARD(128, "Standard", "160 kbps Ogg Vorbis · fits more on the device", "~5 MB", false),
+    HIGH(Int.MAX_VALUE, "High", "320 kbps Ogg Vorbis, Spotify's best", "~10 MB", false),
     LOSSLESS(
         Int.MAX_VALUE,
         "Lossless",
-        "Bit-exact if a source has it, best Opus if not",
-        "~35 MB",
+        "No lossless from Spotify here; saved at 320 kbps",
+        "~10 MB",
         true,
     ),
 }
@@ -1052,13 +1054,14 @@ object AppSettings {
         migrateDownloadQuality()
         downloadQuality.value = readDownloadQuality()
         wifiOnlyDownloads.value = prefs.getBoolean(KEY_WIFI_ONLY_DOWNLOADS, true)
-        exportDownloads.value = prefs.getBoolean(KEY_EXPORT_DOWNLOADS, false)
+        // Spotify downloads stay encrypted in the app's own storage. See PortFeatures.
+        exportDownloads.value = PortFeatures.musicFolderExport && prefs.getBoolean(KEY_EXPORT_DOWNLOADS, false)
         // Off in the Spotify build whatever was stored: both start downloads in
-        // the background, and nothing can be downloaded there. See PortFeatures.
-        syncDownloadedPlaylists.value = PortFeatures.downloads && prefs.getBoolean(KEY_SYNC_DOWNLOADED_PLAYLISTS, false)
-        downloadLikedSongs.value = PortFeatures.downloads && prefs.getBoolean(KEY_DOWNLOAD_LIKED_SONGS, false)
+        // the background from YouTube Music. See PortFeatures.
+        syncDownloadedPlaylists.value = PortFeatures.downloadSync && prefs.getBoolean(KEY_SYNC_DOWNLOADED_PLAYLISTS, false)
+        downloadLikedSongs.value = PortFeatures.downloadSync && prefs.getBoolean(KEY_DOWNLOAD_LIKED_SONGS, false)
         crossfadeSeconds.value = prefs.getInt(KEY_CROSSFADE, 0)
-        // Automix also fetches its models when on; off in the Spotify build.
+        // Automix also fetches its models when on. See PortFeatures.
         smartFadeEnabled.value = PortFeatures.automix && prefs.getBoolean(KEY_SMART_FADE, false)
         _autoMixArtwork.value = AutoMixArtworkPreferences(
             artTransition = prefs.getBoolean(KEY_AUTOMIX_ART_TRANSITION, false),

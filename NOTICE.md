@@ -18,11 +18,17 @@ its code are their work.
   a native engine built on librespot and ported from Square (see below)
   decodes Spotify tracks into BitChord's own player. The official Spotify app
   is not needed.
-- BitChord features that need BitChord's own audio player or YouTube Music
-  (downloads, the equaliser, Automix, music videos, stream quality and
-  sources, the song cache, local files, Listen Together, YouTube-only
-  options) are switched off in one place, `app/src/main/java/com/music/bitchord/PortFeatures.kt`.
-  Their code is still there.
+- BitChord's equaliser, crossfade, Automix and playback settings work on the
+  decoded Spotify audio. Downloads keep a Spotify track the way Square does:
+  the encrypted file Spotify's CDN serves plus a sidecar with its key, in the
+  app's own storage, never decrypted to disk, played back by the same engine,
+  offline too.
+- BitChord features that need YouTube Music or a YouTube stream (music
+  videos, stream quality and sources, the song cache, background download
+  sync, exporting downloads to the Music folder, Listen Together,
+  YouTube-only options) and local files are switched off in one place,
+  `app/src/main/java/com/music/bitchord/PortFeatures.kt`. Their code is still
+  there.
 
 ## Licences
 
@@ -35,7 +41,9 @@ its code are their work.
   `app/src/main/java/com/music/bitchord/playback/librespot/` are ported from
   Square's `native/` crate and its `NativeBridge` / `AudioOutput` (BitChord
   Spot hands the engine's PCM to its own ExoPlayer instead of an AudioTrack;
-  the play-mark and direct-mode patches are this fork's). The
+  the play-mark and direct-mode patches are this fork's). Spotify downloads
+  (`app/src/main/java/com/music/bitchord/download/SpotifyDownloads.kt`) drive
+  Square's `native/src/downloads.rs` unchanged. The
   Spotify sign-in (`app/src/main/java/com/music/bitchord/auth/SpotifyLoopback.kt`,
   `LoginKeepAlive.kt`, `EngineCredentials.kt`, `SpotifyStreamingAuth.kt`) is
   ported from Square's `auth/` (`SpotifyOAuth`, `LoginKeepAlive`,

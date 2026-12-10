@@ -7,12 +7,18 @@
 package com.music.bitchord.playback.librespot
 
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.util.Log
 import androidx.annotation.StringRes
 import com.music.bitchord.R
 import com.music.bitchord.auth.EngineCredentials
 import com.music.bitchord.auth.SpotifyStreamingAuth
 import com.music.bitchord.data.innertube.StreamResolver
+import com.music.bitchord.data.settings.AppSettings
+import com.music.bitchord.download.SpotifyDownloads
+import com.music.bitchord.playback.AudioOutputStatus
+import com.music.bitchord.playback.AudioRouting
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
@@ -35,6 +41,9 @@ object LibrespotSession {
 
     /** What librespot's own code says when the account is not Premium (engine.rs). */
     private const val PREMIUM_REQUIRED = "premium account required"
+
+    /** librespot's normalisation pregain, as Square sets it (engine.rs: five decibels). */
+    private const val NORMALISATION_PREGAIN_DB = 5f
 
     /**
      * Why playback could not start, said once per problem on the strip above
@@ -59,6 +68,15 @@ object LibrespotSession {
     private var premiumRefused = false
 
     private var lastMessageAt = 0L
+
+    /**
+     * Whether the phone had no network at the last track start. Offline the
+     * engine loads only downloaded songs, so a song that isn't on the phone is
+     * a connection problem rather than Spotify refusing it.
+     */
+    @Volatile
+    var offline = false
+        private set
 
     fun say(@StringRes message: Int) {
         // Every track of a queue fails the same way; one notice is enough.
@@ -89,9 +107,15 @@ object LibrespotSession {
         }
         // Signed in again since a refusal: this may be another account.
         premiumRefused = false
+        val online = isOnline(app)
         if (started) {
+            followNetwork(online)
+            applyLoudness()
             val connected = runCatching { NativeBridge.isConnected }.getOrDefault(false)
-            if (!connected) {
+            // With no network, downloads play from the phone through the
+            // player that is there (see SpotifyDownloads); a reconnect could
+            // only wait out a handshake that cannot happen.
+            if (!connected && online) {
                 Log.i(TAG, "engine session dropped; reconnecting")
                 runCatching { NativeBridge.reconnect() }
                     .onFailure { failed(it) }
@@ -100,15 +124,27 @@ object LibrespotSession {
         }
 
         LibrespotEngine.prepare(app)
+        // Before the engine starts: with no network it comes up on the
+        // downloads alone, which it can only see once it knows where they are.
+        SpotifyDownloads.prepare(app)
         // Before the engine builds its Connect device: the hidden flag is read
         // into the state it first publishes.
         NativeBridge.setConnectHidden(true)
         NativeBridge.setDirect(true)
+        followNetwork(online)
+        // Before the first player is built, which reads it.
+        applyLoudness()
 
         // Empty is a real answer: the engine prefers the credential the access
         // point issued at the first login, and only a first login needs a token.
-        val token = runBlocking { SpotifyStreamingAuth.accessToken() }.orEmpty()
-        if (token.isEmpty() && !EngineCredentials.exist(app)) {
+        // Offline, a refresh could only fail, so the kept credential goes alone.
+        val haveCredential = EngineCredentials.exist(app)
+        val token = if (!online && haveCredential) {
+            ""
+        } else {
+            runBlocking { SpotifyStreamingAuth.accessToken() }.orEmpty()
+        }
+        if (token.isEmpty() && !haveCredential) {
             say(R.string.spotify_play_sign_in)
             throw AccountProblem("no playback token")
         }
@@ -143,6 +179,37 @@ object LibrespotSession {
         started = true
         Log.i(TAG, "engine started")
     }
+
+    /**
+     * Tells the engine whether the phone has a network. Without one a
+     * handshake is given up at once and only downloaded songs are loaded, so a
+     * song that isn't on the phone fails at once instead of after a wait.
+     */
+    private fun followNetwork(online: Boolean) {
+        offline = !online
+        runCatching { NativeBridge.setNetworkGone(!online) }
+        runCatching { NativeBridge.setOfflineOnly(!online) }
+    }
+
+    /**
+     * BitChord's Loudness normalisation rows, applied to librespot's own
+     * normalisation (Spotify's ReplayGain-style track gain, which BitChord's
+     * own loudness stage has no figure for). Read at every track start.
+     */
+    private fun applyLoudness() {
+        val onSpeaker = AppSettings.loudnessOffOnSpeaker.value &&
+            AudioOutputStatus.current.value.routeKind == AudioRouting.Kind.PHONE
+        val on = AppSettings.loudnessNormalization.value && !onSpeaker
+        runCatching { NativeBridge.setNormalisation(on, NORMALISATION_PREGAIN_DB) }
+    }
+
+    /** Whether any network is up. True when it can't be told, so a doubt never blocks streaming. */
+    private fun isOnline(context: Context): Boolean = runCatching {
+        val manager = context.getSystemService(ConnectivityManager::class.java) ?: return@runCatching true
+        val network = manager.activeNetwork ?: return@runCatching false
+        manager.getNetworkCapabilities(network)
+            ?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
+    }.getOrDefault(true)
 
     private fun failed(error: Throwable): Nothing {
         Log.w(TAG, "engine start failed: $error", error)

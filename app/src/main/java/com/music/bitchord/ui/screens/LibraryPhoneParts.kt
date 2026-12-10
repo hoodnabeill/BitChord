@@ -55,13 +55,13 @@ fun libraryLinks(): List<LibraryLink> {
         icon = icon,
     )
     return listOfNotNull(
-        // Nothing can be downloaded on Spotify. See PortFeatures.
+        // Spotify downloads (SpotifyDownloads). See PortFeatures.
         link(
             stringResource(R.string.downloads),
             stringResource(R.string.downloaded_songs),
             "local:downloads",
         ).takeIf { PortFeatures.downloads },
-        // Device files play only in BitChord's own player. See PortFeatures.
+        // Not part of the Spotify port. See PortFeatures.
         link(
             stringResource(R.string.local_music),
             stringResource(R.string.audio_files_on_device),

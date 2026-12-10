@@ -338,7 +338,7 @@ fun SongActionsMenu(
                 onClick = onAddToQueue,
             )
         }
-        // No downloads on Spotify: the row is left out. See PortFeatures.
+        // Behind its flag, as in the rest of the Spotify port. See PortFeatures.
         if (PortFeatures.downloads) DownloadRow(song, palette, isOffline, onDownload)
         onRemoveFromCache?.let {
             ActionRow(

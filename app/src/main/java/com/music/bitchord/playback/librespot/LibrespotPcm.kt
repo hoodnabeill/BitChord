@@ -15,16 +15,26 @@ import kotlin.math.min
 
 /**
  * The hand-over between librespot's player thread and the ExoPlayer loader
- * thread reading a Spotify track.
+ * threads reading Spotify tracks.
  *
  * The native sink (`native/src/sink.rs`) calls [write] with interleaved
  * little-endian 16-bit stereo PCM at 44.1 kHz, and [mark] before the first
- * packet of each track start or seek, saying which track and where. One
- * reader at a time asks for a track from a byte offset ([begin]); only
- * packets after a [mark] for that track at about that place are kept, lined
- * up to the exact byte it asked for, and everything else is dropped. The
- * buffer is bounded: a full one blocks [write], which is what paces the
- * decoder to ExoPlayer's reading, the way an AudioTrack paced it in Square.
+ * packet of each track start or seek, saying which track and where. A reader
+ * asks for a track from a byte offset ([begin]); only packets after a [mark]
+ * for that track at about that place are kept, lined up to the exact byte it
+ * asked for, and everything else is dropped. Each read has its own bounded
+ * buffer: a full one blocks [write], which is what paces the decoder to
+ * ExoPlayer's reading, the way an AudioTrack paced it in Square.
+ *
+ * There is one decoder and there can be two readers: BitChord's crossfade and
+ * Automix play the incoming track on a second ExoPlayer while the outgoing one
+ * finishes (see `CrossfadeController`). So the engine belongs to one read at a
+ * time, the [owner], and a new read waits a little ([HANDOVER_WAIT_MS]) for
+ * the owner to be done with it: to have its whole song in hand, or to have
+ * stopped taking audio because its player has buffered all it wants. A read
+ * that loses the engine keeps what it has buffered and plays it out; if its
+ * player then wants more, [read] answers [NEED_ENGINE] and the reader asks for
+ * its place again, which waits for the engine the same way.
  *
  * Offsets here are into the track's PCM, not into the WAV stream around it:
  * byte 0 is the first sample of the song.
@@ -39,7 +49,13 @@ object LibrespotPcm {
     const val CHANNELS = 2
     const val BYTES_PER_FRAME = 2 * CHANNELS
 
-    /** About twelve seconds of audio: room enough that the decoder never waits on a reader that is keeping up. */
+    /**
+     * What [read] answers when a read has played out what it buffered and the
+     * engine is decoding for another one: the reader asks for its place again.
+     */
+    const val NEED_ENGINE = -2
+
+    /** About twelve seconds of audio per read: room enough that the decoder never waits on a reader that is keeping up. */
     private const val CAPACITY = 2 * 1024 * 1024
 
     /** How far a mark may land from the asked-for place and still be the answer to it. */
@@ -54,9 +70,15 @@ object LibrespotPcm {
     /** How long a song may go quiet anywhere else before the reader asks for it again. */
     private const val STALL_MS = 10_000L
 
+    /** How long a new read waits for the engine while the read that has it still needs it. */
+    private const val HANDOVER_WAIT_MS = 6_000L
+
+    /** A read whose player has taken none of its buffered audio for this long does not need the engine now. */
+    private const val IDLE_MS = 750L
+
     private const val NOTHING_YET = Int.MIN_VALUE
 
-    /** The reader was replaced by a newer one; its load has been abandoned. */
+    /** The reader was closed under itself; its load has been abandoned. */
     class Superseded : IOException("another Spotify read took over the engine")
 
     /** No audio arrived for too long; the reader should ask the engine again. */
@@ -65,41 +87,56 @@ object LibrespotPcm {
     /** Spotify says this track can't be played here. */
     class Unavailable(uri: String) : IOException("Spotify can't play $uri")
 
+    /** One reader's request: a track from a place, and the audio kept for it. */
+    private class Read(val id: Long, val uri: String, val wantByte: Long, now: Long) {
+        val ring = ByteArray(CAPACITY)
+        var head = 0
+        var count = 0
+
+        /** Whether packets are being kept: a mark answering this read has arrived. */
+        var accepting = false
+
+        /** The offset the next kept byte will have. */
+        var cursor = wantByte
+
+        /** Incoming bytes still to drop to reach [cursor]. */
+        var skip = 0L
+
+        /** Zeros owed to the reader ahead of the buffer: the decoder landed a little after the asked-for place. */
+        var pendingZeros = 0L
+
+        /** The song's length as the player knows it, once a mark has been accepted; -1 before. */
+        var durationMs = -1L
+
+        /** The song's PCM length in bytes, from [durationMs]. */
+        var expectedBytes = Long.MAX_VALUE
+
+        var ended = false
+        var failure: IOException? = null
+
+        /** When the decoder last handed this read anything. */
+        var lastProgressAt = now
+
+        /** When this read's player last asked for audio. */
+        var lastTakenAt = now
+
+        /** The engine has nothing left to do for this read: every byte of its song is here, or the song is over. */
+        val decoded: Boolean get() = ended || failure != null || (accepting && cursor >= expectedBytes)
+
+        /** Audio is waiting and nobody has taken any for a while: its player has buffered all it wants for now. */
+        fun idle(now: Long): Boolean = count > 0 && now - lastTakenAt > IDLE_MS
+    }
+
     private val lock = Object()
-    private val ring = ByteArray(CAPACITY)
-    private var head = 0
-    private var count = 0
+    private val reads = HashMap<Long, Read>()
+
+    /** The read the engine is decoding for; null when nobody is. */
+    private var owner: Read? = null
 
     private var tokens = 0L
 
-    /** The reader's id; 0 when nobody is reading. */
-    private var token = 0L
-    private var wantUri: String? = null
-
-    /** The offset the reader asked for. */
-    private var wantByte = 0L
-
-    /** Whether packets are being kept: a mark answering the reader has arrived. */
-    private var accepting = false
-
-    /** The offset the next kept byte will have. */
-    private var cursor = 0L
-
-    /** Incoming bytes still to drop to reach [cursor]. */
-    private var skip = 0L
-
-    /** Zeros owed to the reader ahead of the buffer: the decoder landed a little after the asked-for place. */
-    private var pendingZeros = 0L
-
-    /** The song's length as the player knows it, once a mark has been accepted; -1 before. */
-    private var durationMs = -1L
-
-    /** The song's PCM length in bytes, from [durationMs]. */
-    private var expectedBytes = Long.MAX_VALUE
-
-    private var ended = false
-    private var failure: IOException? = null
-    private var lastProgressAt = 0L
+    /** Reads in [begin] waiting for the engine. */
+    private var waiting = 0
 
     /** Bytes the native side hands over, copied out of its short-lived direct buffer. */
     private var scratch = ByteArray(16 * 1024)
@@ -112,81 +149,112 @@ object LibrespotPcm {
     fun dataBytesFor(durationMs: Long): Long = msToByte(durationMs.coerceAtLeast(0))
 
     /**
-     * Starts a read of [uri] from PCM offset [fromByte], replacing any other.
-     * The caller then asks the engine to load the track at that place.
+     * Starts a read of [uri] from PCM offset [fromByte] and gives it the
+     * engine, once the read that has it is done with it or after
+     * [HANDOVER_WAIT_MS]. The caller then asks the engine to load the track at
+     * that place.
      *
      * @return the read's id, for every later call
      */
-    fun begin(uri: String, fromByte: Long): Long = synchronized(lock) {
-        token = ++tokens
-        wantUri = uri
-        wantByte = fromByte.coerceAtLeast(0)
-        accepting = false
-        head = 0
-        count = 0
-        cursor = wantByte
-        skip = 0
-        pendingZeros = 0
-        durationMs = -1
-        expectedBytes = Long.MAX_VALUE
-        ended = false
-        failure = null
-        lastProgressAt = SystemClock.elapsedRealtime()
-        lock.notifyAll()
-        token
+    fun begin(uri: String, fromByte: Long): Long {
+        synchronized(lock) {
+            val read = Read(++tokens, uri, fromByte.coerceAtLeast(0), SystemClock.elapsedRealtime())
+            reads[read.id] = read
+            try {
+                awaitEngine()
+            } catch (e: IOException) {
+                reads.remove(read.id)
+                lock.notifyAll()
+                throw e
+            }
+            owner = read
+            val now = SystemClock.elapsedRealtime()
+            read.lastProgressAt = now
+            read.lastTakenAt = now
+            lock.notifyAll()
+            return read.id
+        }
+    }
+
+    /** Under [lock]. Waits, a little, for the read that has the engine to be done with it. */
+    private fun awaitEngine() {
+        val deadline = SystemClock.elapsedRealtime() + HANDOVER_WAIT_MS
+        waiting++
+        try {
+            while (true) {
+                val current = owner ?: return
+                val now = SystemClock.elapsedRealtime()
+                if (current.decoded || current.idle(now)) return
+                val left = deadline - now
+                if (left <= 0) return
+                waitOn(min(left, 100L))
+            }
+        } finally {
+            waiting--
+        }
     }
 
     /**
      * Waits for the engine to answer read [id]: the track's length in ms.
      *
-     * @throws Superseded if another read began meanwhile
+     * @throws Superseded if the read lost the engine meanwhile
      * @throws Unavailable if Spotify refused the track
      * @throws Stalled if nothing came within [timeoutMs]
      */
     fun awaitStart(id: Long, timeoutMs: Long): Long = synchronized(lock) {
+        val read = reads[id] ?: throw Superseded()
         val deadline = SystemClock.elapsedRealtime() + timeoutMs
         var started = false
         while (!started) {
-            if (id != token) throw Superseded()
-            failure?.let { throw it }
-            if (accepting) {
+            read.failure?.let { throw it }
+            if (read.accepting) {
                 started = true
             } else {
+                if (owner !== read || reads[id] !== read) throw Superseded()
                 val left = deadline - SystemClock.elapsedRealtime()
                 if (left <= 0) throw Stalled()
                 waitOn(min(left, 250L))
             }
         }
-        durationMs
+        read.durationMs
     }
 
     /**
      * Reads PCM for read [id] into [dst], blocking until there is some.
      *
-     * @return the number of bytes read, or -1 when the song has ended short of
-     *   its stated length (the reader fills the rest with silence)
+     * @return the number of bytes read; -1 when the song has ended short of
+     *   its stated length (the reader fills the rest with silence); or
+     *   [NEED_ENGINE] when this read has played out what it had and the engine
+     *   is decoding for another one
      */
     fun read(id: Long, dst: ByteArray, offset: Int, length: Int): Int = synchronized(lock) {
+        val read = reads[id] ?: throw Superseded()
         var result = NOTHING_YET
         while (result == NOTHING_YET) {
-            if (id != token) throw Superseded()
-            failure?.let { throw it }
-            val quiet = SystemClock.elapsedRealtime() - lastProgressAt
-            if (pendingZeros > 0) {
-                val n = min(length.toLong(), pendingZeros).toInt()
+            if (reads[id] !== read) throw Superseded()
+            read.failure?.let { throw it }
+            val now = SystemClock.elapsedRealtime()
+            read.lastTakenAt = now
+            val quiet = now - read.lastProgressAt
+            if (read.pendingZeros > 0) {
+                val n = min(length.toLong(), read.pendingZeros).toInt()
                 dst.fill(0, offset, offset + n)
-                pendingZeros -= n
+                read.pendingZeros -= n
                 result = n
-            } else if (count > 0) {
-                val n = min(length, count)
-                val first = min(n, CAPACITY - head)
-                System.arraycopy(ring, head, dst, offset, first)
-                if (n > first) System.arraycopy(ring, 0, dst, offset + first, n - first)
-                head = (head + n) % CAPACITY
-                count -= n
+            } else if (read.count > 0) {
+                val n = min(length, read.count)
+                val first = min(n, CAPACITY - read.head)
+                System.arraycopy(read.ring, read.head, dst, offset, first)
+                if (n > first) System.arraycopy(read.ring, 0, dst, offset + first, n - first)
+                read.head = (read.head + n) % CAPACITY
+                read.count -= n
                 lock.notifyAll()
                 result = n
-            } else if (accepting && (ended || (cursor >= expectedBytes - NEAR_END_BYTES && quiet > END_QUIET_MS))) {
+            } else if (read.accepting && (read.ended || read.cursor >= read.expectedBytes)) {
+                result = -1
+            } else if (owner !== read) {
+                result = NEED_ENGINE
+            } else if (read.accepting && read.cursor >= read.expectedBytes - NEAR_END_BYTES && quiet > END_QUIET_MS) {
                 result = -1
             } else if (quiet > STALL_MS) {
                 throw Stalled()
@@ -198,34 +266,34 @@ object LibrespotPcm {
     }
 
     /**
-     * Ends read [id]. True if it was the current one, in which case the engine
-     * has nobody to decode for and the caller pauses it.
+     * Ends read [id]. True if it had the engine and nobody is waiting for it,
+     * in which case the engine has nobody to decode for and the caller pauses it.
      */
-    fun end(id: Long): Boolean = synchronized(lock) {
-        if (id != token) return false
-        token = 0
-        wantUri = null
-        accepting = false
-        head = 0
-        count = 0
-        lock.notifyAll()
-        true
+    fun end(id: Long): Boolean {
+        synchronized(lock) {
+            val read = reads.remove(id) ?: return false
+            lock.notifyAll()
+            if (owner !== read) return false
+            owner = null
+            return waiting == 0
+        }
     }
 
     /** An engine event, from the event pump's thread; see [LibrespotEngine]. */
     fun onEngineEvent(type: String, uri: String) {
         synchronized(lock) {
-            if (token == 0L || uri != wantUri) return
+            val read = owner ?: return
+            if (uri != read.uri) return
             when (type) {
                 // Only near the end: a late event about the previous play of
                 // this same song (repeat, a seek back from its end) must not
                 // end the one just begun.
-                "end_of_track" -> if (accepting && cursor >= expectedBytes - NEAR_END_BYTES) {
-                    ended = true
+                "end_of_track" -> if (read.accepting && read.cursor >= read.expectedBytes - NEAR_END_BYTES) {
+                    read.ended = true
                     lock.notifyAll()
                 }
-                "unavailable" -> if (!accepting) {
-                    failure = Unavailable(uri)
+                "unavailable" -> if (!read.accepting) {
+                    read.failure = Unavailable(uri)
                     lock.notifyAll()
                 }
             }
@@ -244,23 +312,23 @@ object LibrespotPcm {
     @Keep
     fun mark(uri: String, positionMs: Long, durationMsOfTrack: Long) {
         synchronized(lock) {
-            if (token == 0L) return
+            val read = owner ?: return
             val markByte = msToByte(positionMs)
-            if (!accepting) {
-                if (uri != wantUri) return
-                val diff = wantByte - markByte
+            if (!read.accepting) {
+                if (uri != read.uri) return
+                val diff = read.wantByte - markByte
                 if (abs(diff) > TOLERANCE_BYTES) return
-                accepting = true
-                durationMs = durationMsOfTrack
-                expectedBytes = dataBytesFor(durationMsOfTrack)
+                read.accepting = true
+                read.durationMs = durationMsOfTrack
+                read.expectedBytes = dataBytesFor(durationMsOfTrack)
                 if (diff >= 0) {
-                    skip = diff
-                    cursor = wantByte
+                    read.skip = diff
+                    read.cursor = read.wantByte
                 } else {
-                    pendingZeros = -diff
-                    cursor = markByte
+                    read.pendingZeros = -diff
+                    read.cursor = markByte
                 }
-                lastProgressAt = SystemClock.elapsedRealtime()
+                read.lastProgressAt = SystemClock.elapsedRealtime()
                 lock.notifyAll()
                 return
             }
@@ -268,10 +336,10 @@ object LibrespotPcm {
             // late. The same song further back is caught up by dropping; any
             // other jump stops the read here, and the reader's stall recovery
             // asks for its place again.
-            if (uri == wantUri && markByte <= cursor && cursor - markByte <= TOLERANCE_BYTES * 4) {
-                skip = cursor - markByte
+            if (uri == read.uri && markByte <= read.cursor && read.cursor - markByte <= TOLERANCE_BYTES * 4) {
+                read.skip = read.cursor - markByte
             } else {
-                accepting = false
+                read.accepting = false
             }
         }
     }
@@ -296,23 +364,23 @@ object LibrespotPcm {
     fun writeVoice(buffer: ByteBuffer, size: Int, rate: Int, channels: Int) =
         write(buffer, size, rate, channels)
 
-    /** Under [lock]. False when nobody is reading at all. */
+    /** Under [lock]. False when the engine is decoding for nobody at all. */
     private fun append(bytes: ByteArray, size: Int): Boolean {
-        val id = token
-        if (id == 0L) return false
-        if (!accepting) return true
+        val read = owner ?: return false
+        if (!read.accepting) return true
         var at = 0
-        if (skip > 0) {
-            val dropped = min(skip, size.toLong()).toInt()
-            skip -= dropped
+        if (read.skip > 0) {
+            val dropped = min(read.skip, size.toLong()).toInt()
+            read.skip -= dropped
             at += dropped
         }
         while (at < size) {
-            if (token != id || !accepting) return true
+            // The engine went to another read, or this one stopped keeping.
+            if (owner !== read || !read.accepting) return true
             // Past the song's stated length: the reader stops there.
-            val room = expectedBytes - cursor
+            val room = read.expectedBytes - read.cursor
             if (room <= 0) return true
-            val space = CAPACITY - count
+            val space = CAPACITY - read.count
             if (space == 0) {
                 try {
                     lock.wait(200L)
@@ -322,14 +390,14 @@ object LibrespotPcm {
                 continue
             }
             val n = min(min(space, size - at).toLong(), room).toInt()
-            val tail = (head + count) % CAPACITY
+            val tail = (read.head + read.count) % CAPACITY
             val first = min(n, CAPACITY - tail)
-            System.arraycopy(bytes, at, ring, tail, first)
-            if (n > first) System.arraycopy(bytes, at + first, ring, 0, n - first)
-            count += n
+            System.arraycopy(bytes, at, read.ring, tail, first)
+            if (n > first) System.arraycopy(bytes, at + first, read.ring, 0, n - first)
+            read.count += n
             at += n
-            cursor += n
-            lastProgressAt = SystemClock.elapsedRealtime()
+            read.cursor += n
+            read.lastProgressAt = SystemClock.elapsedRealtime()
             lock.notifyAll()
         }
         return true

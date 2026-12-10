@@ -551,7 +551,10 @@ object Downloads {
     /** Delete the file saved for [videoId] and forget it. */
     suspend fun delete(context: Context, videoId: String): Boolean = withContext(Dispatchers.IO) {
         val uri = _saved.value[videoId]?.toUri() ?: return@withContext false
-        val deleted = DownloadStore.delete(context, uri)
+        // A Spotify download is the engine's: its sidecar goes too, or the
+        // engine would go on looking for the file. See [SpotifyDownloads].
+        val removedByEngine = SpotifyDownloads.handles(videoId) && SpotifyDownloads.remove(context, videoId)
+        val deleted = DownloadStore.delete(context, uri) || removedByEngine
         forget(videoId)
         deleted
     }
@@ -1184,6 +1187,24 @@ object Downloads {
         DownloadSession.running(id, 0f)
 
         try {
+            // A Spotify track is saved by the engine, Spotify's encrypted file
+            // and its sidecar, and recorded like any other download. See
+            // [SpotifyDownloads].
+            if (SpotifyDownloads.handles(id)) {
+                val saved = SpotifyDownloads.fetch(context, song) { fraction ->
+                    _active.update { it + (id to DownloadState.Running(fraction)) }
+                    DownloadSession.running(id, fraction)
+                }
+                // The cover kept beside the record, so the Downloads page has
+                // one offline; the file itself carries no tags.
+                val artworkUri = runCatching {
+                    MediaTagger.persistArtwork(context, song.thumbnailUrl, MediaTagger.artworkFor(context, song))
+                }.getOrNull()
+                remember(song, song, saved.uri, saved.badge, artworkUri)
+                DownloadSession.done(id)
+                clear(id)
+                return@withContext
+            }
             val plan = prepare(context, song)
             // The manager is showing the row that was tapped, which for a music
             // video is the wrong title and the wrong cover for the file actually

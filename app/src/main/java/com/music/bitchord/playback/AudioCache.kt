@@ -1904,6 +1904,8 @@ object AudioCache {
             return
         }
         val videoId = uri.getQueryParameter("v") ?: return
+        // Spotify tracks are decoded by librespot and never cached here.
+        if (videoId.startsWith("spotify:")) return
         // One round per track per session, and it is sized correctly up front
         // rather than grown into. See [analysisHeadSize] for why growing it was
         // the wrong shape.
