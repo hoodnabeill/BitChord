@@ -1,3 +1,4 @@
+import java.net.URI
 import java.util.Properties
 import java.security.MessageDigest
 import java.io.FileInputStream
@@ -54,7 +55,7 @@ val spotifyRedirectUri: String = (
         ?: ""
     ).trim().ifEmpty { "bitchordspot://callback" }
 val spotifyRedirectParts: Pair<String, String> = runCatching {
-    val uri = java.net.URI(spotifyRedirectUri)
+    val uri = URI(spotifyRedirectUri)
     val scheme = uri.scheme?.takeIf { it.isNotBlank() } ?: error("no scheme")
     val host = (uri.host ?: uri.rawAuthority)?.takeIf { it.isNotBlank() } ?: error("no host")
     scheme to host
