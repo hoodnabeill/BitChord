@@ -63,6 +63,31 @@ jobs:
           done
           ls "$ANDROID_HOME/platforms" "$ANDROID_HOME/build-tools" "$ANDROID_HOME/ndk" "$ANDROID_HOME/cmake" || true
 
+      # The librespot core (native/, Rust) is cross-compiled by the app's
+      # cargoBuild task with cargo-ndk, for arm64-v8a only. rustup is
+      # preinstalled on the runner at ~/.cargo/bin, which the task looks for.
+      - name: Rust toolchain (aarch64-linux-android)
+        run: |
+          rustup toolchain install stable --profile minimal --target aarch64-linux-android
+          rustup default stable
+          rustc --version
+
+      # A cold librespot build is most of the run. Keyed on the crate's inputs.
+      - name: Cache cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            ~/.cargo/bin/cargo-ndk
+            native/target
+          key: cargo-${{ runner.os }}-${{ hashFiles('native/Cargo.lock', 'native/Cargo.toml', 'native/vendor/**', 'native/src/**') }}
+          restore-keys: cargo-${{ runner.os }}-
+
+      - name: cargo-ndk
+        run: command -v cargo-ndk > /dev/null || cargo install cargo-ndk --version 4.1.2 --locked
+
       - name: Write local.properties from secrets
         env:
           SPOTIFY_CLIENT_ID: ${{ secrets.SPOTIFY_CLIENT_ID }}
@@ -99,6 +124,15 @@ jobs:
         run: |
           chmod +x gradlew
           ./gradlew :app:assembleDevDebug -Pbitchord.bundleWear=false -Pbitchord.abis=arm64-v8a --stacktrace
+
+      - name: Check the APK carries the librespot core
+        run: |
+          APK="$(ls app/build/outputs/apk/dev/debug/*.apk | head -n1)"
+          unzip -l "$APK" | grep -E 'lib/.*\.so$' || true
+          if ! unzip -l "$APK" | grep -q 'lib/arm64-v8a/libbitchordcore.so'; then
+            echo "::error::libbitchordcore.so is missing from $APK"
+            exit 1
+          fi
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4

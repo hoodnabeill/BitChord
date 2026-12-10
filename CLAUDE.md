@@ -1,18 +1,36 @@
 # CLAUDE.md – BitChord x Spotify port
 
-This is a personal fork of BitChord (Kotlin Multiplatform + Jetpack Compose,
-GPLv3). All port work happens on the `spotify-port` branch. Never push to
-`main`, never force-push.
+This is a fork of BitChord (Kotlin Multiplatform + Jetpack Compose, GPLv3).
+All port work happens on the `spotify-port` branch. Never push to `main`,
+never force-push, never create tags or releases.
 
 ## Goal
 
-A personal Android app with BitChord's screens and the user's Spotify library
-underneath:
+Since 2026-12-10 BitChord Spot is a **public** Android app: a Spotify Premium
+client with BitChord's screens that plays the audio itself, the way the
+open-source app Square does (github.com/Lelonio/Square, GPL-3.0; a read-only
+clone sits next to this repo in `../Square`).
 
-- Login: Spotify Auth library.
+- Login: in the browser (`auth/SpotifyAuth.kt`, `SpotifyRedirectActivity`).
+  Each user pastes their **own** Spotify Client ID in a guided first-run
+  setup (Spotify caps each developer app at 5 users).
 - Browsing: Spotify Web API.
-- Playback: Spotify App Remote SDK; the official Spotify app plays the audio.
-- Never use librespot or anything that pulls raw audio.
+- Playback: librespot, in the Rust core under `native/` (ported from Square's
+  `native/`, librespot 0.8 with Square's patches in `native/vendor/`), loaded
+  as `libbitchordcore.so` through
+  `app/src/main/java/com/music/bitchord/playback/librespot/`. This
+  **reverses** the old "never use librespot" rule. The Spotify App Remote SDK
+  and the need for the Spotify app go away once playback is switched over.
+- BitChord's equaliser, crossfade/Automix and downloads come back once audio
+  flows through the app (re-enable them by flipping their `PortFeatures`
+  flags, never by redesigning them).
+- Square re-implements Spotify's protocol against Spotify's Terms of Service;
+  BitChord Spot carries the same disclaimer.
+- Not ported from Square: its Liquid Glass UI or any screen's look, YouTube
+  Music changes, Soloist, the Web Playback SDK fallback, decrypting downloads
+  to plain files, Spotify's DJ.
+- Credits for Square and librespot live in `NOTICE.md`; keep their licence
+  files (`native/LICENSE-Square`, `native/vendor/LICENSE-librespot`).
 
 ## Rules
 
@@ -24,18 +42,26 @@ underneath:
   now-playing screen (`sharedUi/**`, `MiniPlayer`, `DetailScreen`,
   `AppNavigator`) keep their look exactly. Swap the data and playback
   underneath by mapping Spotify data into BitChord's existing models. New
-  screens the plan requires (Spotify login) use only BitChord's existing
+  screens the plan requires (Spotify login, Client ID setup) use only BitChord's existing
   components and theme. Features with no Spotify equivalent are hidden at their
   entry point, never redesigned around, and layouts are not reflowed to fill
   the gap. If a change seems to need a visual change, stop and ask the owner.
 - **Never commit the Spotify Client ID**, tokens, keystores or
   `local.properties`. CI writes `local.properties` from GitHub secrets
   (`SPOTIFY_CLIENT_ID`, `SPOTIFY_REDIRECT_URI`, `DEBUG_KEYSTORE_B64`).
-- **No local builds.** There is no JDK, Gradle, Android SDK or adb on the dev
-  machine; do not install them and do not run `./gradlew`. Every build runs in
+- **No local builds.** There is no JDK, Gradle, Android SDK, NDK, Rust
+  toolchain or adb on the dev machine; do not install them and do not run
+  `./gradlew` or `cargo`. Every build runs in
   GitHub Actions (`.github/workflows/spotify-port.yml`) on pushes to
   `spotify-port`. Because nothing compiles locally, read surrounding code and
   imports carefully before each push, then check the run:
   `gh run list -R hoodnabeill/BitChord -b spotify-port -L 5`.
 - The build target is `:app:assembleDevDebug` (dev flavor, applicationId
-  `com.hood.bitchordspot`). `:tv`, `:wearos`, `web/`, `backend/` are out of scope.
+  `com.hood.bitchordspot`), arm64-v8a only. `:tv`, `:wearos`, `web/`,
+  `backend/` are out of scope.
+- The Rust core is built by the app's `cargoBuild` task (cargo-ndk,
+  arm64-v8a, NDK 27.0.12077973) into `app/build/rustJniLibs`; CI installs the
+  Rust toolchain and cargo-ndk and checks the APK carries
+  `lib/arm64-v8a/libbitchordcore.so`. JNI names are
+  `Java_com_music_bitchord_playback_librespot_NativeBridge_*`: renaming or
+  moving `NativeBridge` means renaming them in `native/src/ffi.rs` too.

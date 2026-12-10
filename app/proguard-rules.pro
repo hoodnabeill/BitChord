@@ -103,3 +103,14 @@
 -dontwarn com.spotify.protocol.**
 -dontwarn com.spotify.android.appremote.**
 -dontwarn com.fasterxml.jackson.**
+
+# ---- librespot core (native/, libbitchordcore.so) ---------------------------
+# native fn declarations resolved against this class
+-keepclasseswithmembernames class com.music.bitchord.playback.librespot.NativeBridge {
+    native <methods>;
+}
+# called from the engine's event pump (native/src/engine.rs)
+-keep class com.music.bitchord.playback.librespot.NativeEvents { *; }
+-keep class * implements com.music.bitchord.playback.librespot.NativeEvents { *; }
+# start / stop / write / writeVoice, called from the audio sink (native/src/sink.rs)
+-keep class com.music.bitchord.playback.librespot.LibrespotAudioOutput { *; }

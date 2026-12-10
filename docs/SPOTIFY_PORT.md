@@ -1,16 +1,32 @@
 # BitChord x Spotify: codebase map and port plan
 
-This is the map for turning this fork into a personal Android app that keeps
+This is the map for turning this fork into an Android app that keeps
 BitChord's screens, navigation, theming and now-playing screen, with the user's
-Spotify library underneath:
+Spotify library underneath.
 
-- **Login:** Spotify Auth library (`com.spotify.android:auth`), PKCE / token flow,
-  Client ID and redirect URI from `local.properties` (written by CI from secrets).
+> **New direction (2026-12-10).** BitChord Spot becomes a **public** Spotify
+> Premium client that plays the audio itself, the way the open-source app
+> Square (github.com/Lelonio/Square, GPL-3.0) does: librespot in a Rust core
+> instead of the Spotify app. This reverses the earlier "never librespot, never
+> raw audio" rule. Sections 9 and 10 describe the App Remote setup that is
+> still in place until playback is switched over; section 12 describes the
+> librespot core. Square's Liquid Glass UI, YouTube Music changes, Soloist,
+> the Web Playback SDK fallback, Spotify's DJ and decrypting downloads to plain
+> files are not ported.
+
+- **Login:** in the browser (`auth/SpotifyAuth.kt`, `SpotifyRedirectActivity`),
+  authorization code with PKCE. Each user will paste their own Client ID in a
+  guided first-run setup (Spotify caps each developer app at 5 users); until
+  then the Client ID and redirect URI come from `local.properties` (written by
+  CI from secrets).
 - **Browsing:** Spotify Web API (`https://api.spotify.com/v1/...`) with the
   user's access token.
-- **Playback:** Spotify App Remote SDK (`spotify-app-remote-release-*.aar`). The
-  official Spotify app plays the audio; this app only sends commands and reads
-  player state. Never librespot, never anything that pulls raw audio.
+- **Playback (target):** librespot, in `native/` (Rust, ported from Square),
+  loaded as `libbitchordcore.so` and driven from
+  `APP/playback/librespot/`. BitChord's equaliser, crossfade/Automix and
+  downloads come back once audio flows through the app.
+- **Playback (today):** Spotify App Remote SDK (`spotify-app-remote-release-*.aar`);
+  the official Spotify app plays the audio. Goes away with the switch.
 
 Only the phone app (`:app`, `dev` flavor, applicationId `com.hood.bitchordspot`)
 matters. `:tv`, `:wearos`, `web/`, `backend/` and the desktop target are out of
@@ -526,3 +542,38 @@ controls that have no Spotify equivalent (e.g. music-video toggle, dislike).
 - `SpotifyRemote` reconnects on its own only while BitChord is on screen;
   `SpotifyPlayback` keeps the last track when the link drops and replays it on
   Play if the Spotify app came back empty.
+
+---
+
+## 12. The librespot core (phase A, built, not yet wired)
+
+Ported from Square's `native/` crate and its Kotlin bindings.
+
+| Path | What it is |
+|---|---|
+| `native/Cargo.toml`, `native/Cargo.lock` | Crate `bitchordcore` (cdylib, `libbitchordcore.so`). librespot 0.8 with rustls (no OpenSSL to cross-compile). `native/` also holds upstream's C++ (`analyzer/`, `ffmpeg/`, `loopmix/`, ...); the Rust crate only uses `src/` and `vendor/`. |
+| `native/src/lib.rs` | `JNI_OnLoad`, Android logger (tag `bitchordcore`). |
+| `native/src/ffi.rs` | The JNI exports, `Java_com_music_bitchord_playback_librespot_NativeBridge_*`. Square's DJ exports were dropped with `dj.rs`. |
+| `native/src/engine.rs` | Session, player, Spirc (Connect device), queue, reconnects, quality, crossfade. Events go to `NativeEvents.onEvent(type, uri, positionMs)`. |
+| `native/src/sink.rs` | librespot sink that hands 16-bit PCM to the Kotlin output's `write(ByteBuffer, size, rate, channels)` (and `start()`, `stop()`, `writeVoice(...)`). |
+| `native/src/remote.rs`, `events.rs` | Spotify Connect publishing (other devices see and control this phone) and listening-history events. |
+| `native/src/downloads.rs` | Encrypted downloads (kept encrypted on disk, played by the engine). |
+| `native/src/catalog.rs`, `pathfinder.rs` | Catalogue calls through the access point and Spotify's GraphQL gateway (rootlist, lyrics, canvas, liked songs...). Kept because removing them from `ffi.rs`/`engine.rs` is risky; BitChord Spot browses with the Web API. |
+| `native/vendor/` | `librespot-core`, `-playback`, `-connect` 0.8 with Square's patches (see its README); MIT licence in `LICENSE-librespot`. |
+| `APP/playback/librespot/NativeBridge.kt` | `object NativeBridge` (loads the library, every native call) and `interface NativeEvents`. |
+| `APP/playback/librespot/LibrespotAudioOutput.kt` | The AudioTrack the sink writes to: fades, track-change gate, ducking. Square's stretcher, reverb and own equaliser left out. |
+| `APP/playback/librespot/LibrespotEngine.kt` | Start-up helper: `prepare(context)`, persisted Connect device id, `start(...)`, events as a `SharedFlow`. Nothing calls it yet. |
+
+Build: `cargoBuild` in `app/build.gradle.kts` runs
+`cargo ndk -t arm64-v8a -P 26 -o app/build/rustJniLibs build --release` in
+`native/` with NDK 27.0.12077973, before every `merge*JniLibFolders` task;
+`-Pbitchord.skipRust=true` skips it. CI (`spotify-port.yml`) installs stable
+Rust with the `aarch64-linux-android` target and cargo-ndk 4.1.2, caches
+`~/.cargo` and `native/target`, and fails if the APK lacks
+`lib/arm64-v8a/libbitchordcore.so`. R8 keep rules are in
+`app/proguard-rules.pro`.
+
+Still to come: the Media3 player over the engine (Square's
+`LibrespotPlayer`), wiring it into `PlaybackService` in place of App Remote,
+and the Client ID setup. The engine's `start(clientId, accessToken, ...)`
+needs the Client ID the token was minted for, or login5 refuses it.

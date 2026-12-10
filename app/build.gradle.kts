@@ -104,6 +104,19 @@ if (addonAuthServer.isEmpty()) {
 // See the root build.gradle.kts: one version for the phone and its watch app.
 val betaSuffix = rootProject.extra["bitchordBetaSuffix"] as String
 
+/*
+ * The librespot core (native/, Rust) is cross-compiled by cargo-ndk, as Square
+ * does it, rather than through CMake: the crate is Cargo-driven. Only
+ * arm64-v8a is built. The .so goes into the build directory, not into
+ * src/main/jniLibs (which holds upstream's committed libffmpegJNI.so).
+ * -Pbitchord.skipRust=true leaves it out, for a machine without Rust.
+ */
+val rustJniLibsDir: File = layout.buildDirectory.get().asFile.resolve("rustJniLibs")
+val rustAbis = listOf("arm64-v8a")
+/** The NDK cargo-ndk links against: AGP 8.10's default, the one CI installs. */
+val rustNdkVersion = "27.0.12077973"
+val skipRust = providers.gradleProperty("bitchord.skipRust").orNull == "true"
+
 android {
     namespace = "com.music.bitchord"
     // InnerTubeX's AAR requires compiling against 37; targetSdk (runtime behaviour) stays 36.
@@ -170,7 +183,11 @@ android {
     // The phone <-> watch protocol, one file shared with the watch app so the
     // two cannot drift. See wearos/protocol/.../WearProtocol.kt.
     sourceSets {
-        getByName("main") { java.srcDir("../wearos/protocol") }
+        getByName("main") {
+            java.srcDir("../wearos/protocol")
+            // libbitchordcore.so, cross-compiled by the cargoBuild task below.
+            jniLibs.srcDir(rustJniLibsDir)
+        }
     }
 
     externalNativeBuild {
@@ -266,6 +283,11 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     packaging {
+        jniLibs {
+            // The Rust core is already stripped by its release profile
+            // (native/Cargo.toml); AGP has nothing left to strip.
+            keepDebugSymbols += "**/libbitchordcore.so"
+        }
         resources {
             // SMBJ's BouncyCastle and jspecify both ship this descriptor.
             excludes += "META-INF/versions/9/OSGI-INF/MANIFEST.MF"
@@ -637,3 +659,48 @@ if (providers.gradleProperty("bitchord.bundleWear").orNull != "false" && findPro
         variant.sources.assets?.addGeneratedSourceDirectory(bundle, BundleWearApk::outputDir)
     }
 }
+
+/**
+ * Cross-compiles the librespot core (native/) into [rustJniLibsDir] with
+ * cargo-ndk. Needs rustup's aarch64-linux-android target and cargo-ndk; CI
+ * installs both (.github/workflows/spotify-port.yml). Ported from Square's
+ * app/build.gradle.kts.
+ */
+val cargoBuild by tasks.registering(Exec::class) {
+    group = "build"
+    description = "Cross-compiles the librespot core (native/) for $rustAbis"
+
+    val nativeDir = rootProject.file("native")
+    workingDir = nativeDir
+
+    // Only the Rust crate's own inputs; native/ also holds upstream's C++.
+    inputs.dir(nativeDir.resolve("src"))
+    // The patched librespot crates are compiled from here, not fetched.
+    inputs.dir(nativeDir.resolve("vendor"))
+    inputs.file(nativeDir.resolve("Cargo.toml"))
+    inputs.file(nativeDir.resolve("Cargo.lock"))
+    outputs.dir(rustJniLibsDir)
+
+    val cargoHome = File(System.getProperty("user.home"), ".cargo/bin")
+    val cargo = cargoHome.resolve("cargo").takeIf { it.canExecute() }?.absolutePath ?: "cargo"
+    val abiArgs = rustAbis.flatMap { listOf("-t", it) }
+    // -P 26 matches minSdk.
+    commandLine(
+        listOf(cargo, "ndk") + abiArgs +
+            listOf("-P", "26", "-o", rustJniLibsDir.absolutePath, "build", "--release"),
+    )
+
+    // The pinned NDK if it is installed, else whatever ANDROID_NDK_HOME names.
+    val ndkDir = File(android.sdkDirectory, "ndk/$rustNdkVersion").takeIf { it.isDirectory }
+        ?: System.getenv("ANDROID_NDK_HOME")?.let { File(it) }?.takeIf { it.isDirectory }
+        ?: File(android.sdkDirectory, "ndk/$rustNdkVersion")
+    environment("ANDROID_NDK_HOME", ndkDir.absolutePath)
+    // cargo-ndk runs plain `cargo` for each target: keep rustup's first on PATH.
+    if (cargoHome.isDirectory) {
+        environment("PATH", "${cargoHome.absolutePath}:${System.getenv("PATH")}")
+    }
+    onlyIf { !skipRust }
+}
+
+tasks.matching { it.name.startsWith("merge") && it.name.endsWith("JniLibFolders") }
+    .configureEach { dependsOn(cargoBuild) }
