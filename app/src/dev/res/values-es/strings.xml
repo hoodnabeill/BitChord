@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The translated main strings name the app "BitChord"; without this the
+         dev build would show the real app's name on phones set to this language. -->
+    <string name="app_name">BitChord Spot</string>
+</resources>
