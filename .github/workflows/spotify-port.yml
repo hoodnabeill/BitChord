@@ -95,9 +95,10 @@ jobs:
 
       - name: Build dev debug APK (phone app only)
         # bitchord.bundleWear=false skips building the Wear OS app into the phone APK.
+        # bitchord.abis=arm64-v8a builds one arm64 APK, no other ABIs or universal APK.
         run: |
           chmod +x gradlew
-          ./gradlew :app:assembleDevDebug -Pbitchord.bundleWear=false --stacktrace
+          ./gradlew :app:assembleDevDebug -Pbitchord.bundleWear=false -Pbitchord.abis=arm64-v8a --stacktrace
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
@@ -133,10 +134,10 @@ jobs:
           APK_DIR=app/build/outputs/apk/dev/debug
           SHA1="$(keytool -list -v -keystore "$HOME/.android/debug.keystore" -storepass android -alias androiddebugkey 2>/dev/null | grep -m1 'SHA1:' | sed 's/.*SHA1: *//')"
           AAPT2="$(ls -d "$ANDROID_HOME"/build-tools/*/aapt2 2>/dev/null | sort -V | tail -n1)"
-          UNIVERSAL="$(ls "$APK_DIR"/*universal*.apk 2>/dev/null | head -n1)"
+          APK="$(ls "$APK_DIR"/*.apk 2>/dev/null | head -n1)"
           PKG=""
-          if [ -n "$AAPT2" ] && [ -n "$UNIVERSAL" ]; then
-            PKG="$("$AAPT2" dump packagename "$UNIVERSAL" 2>/dev/null || true)"
+          if [ -n "$AAPT2" ] && [ -n "$APK" ]; then
+            PKG="$("$AAPT2" dump packagename "$APK" 2>/dev/null || true)"
           fi
           echo "applicationId=${PKG:-$APPLICATION_ID}"
           echo "signing SHA-1=${SHA1:-unavailable}"

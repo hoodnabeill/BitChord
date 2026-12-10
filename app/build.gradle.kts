@@ -156,8 +156,14 @@ android {
         abi {
             isEnable = true
             reset()
-            include("armeabi-v7a", "arm64-v8a", "x86_64")
-            isUniversalApk = true
+            // -Pbitchord.abis=arm64-v8a (comma-separated) builds only those ABIs
+            // and no universal APK; the Spotify port's CI uses it for a single
+            // arm64 APK. Without it, upstream's three ABIs plus universal.
+            val onlyAbis = (project.findProperty("bitchord.abis") as String?)
+                ?.split(",")?.map { it.trim() }?.filter { it.isNotEmpty() }
+                ?.takeIf { it.isNotEmpty() }
+            include(*(onlyAbis?.toTypedArray() ?: arrayOf("armeabi-v7a", "arm64-v8a", "x86_64")))
+            isUniversalApk = onlyAbis == null
         }
     }
 
