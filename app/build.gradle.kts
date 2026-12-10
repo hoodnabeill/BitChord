@@ -470,6 +470,11 @@ dependencies {
     // ---- Spotify login: the official Auth library (authorization code + PKCE) ----
     implementation("com.spotify.android:auth:5.0.0")
 
+    // ---- Spotify Web API: Retrofit over the shared OkHttp transport, JSON via kotlinx.serialization ----
+    // Retrofit 3 ships the kotlinx.serialization converter as a first-party artifact.
+    implementation("com.squareup.retrofit2:retrofit:3.0.0")
+    implementation("com.squareup.retrofit2:converter-kotlinx-serialization:3.0.0")
+
     // ---- JS module execution: QuickJS VM for style source plugins ----
     // Held at InnerTubeX's version; the same VM runs QuickJsExecutor's module sources.
     implementation("io.github.dokar3:quickjs-kt-android:1.0.14")

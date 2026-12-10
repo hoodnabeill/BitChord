@@ -765,7 +765,8 @@ data class UserPlaylist(
     val subtitle: String,
     val thumbnailUrl: String?,
 ) {
-    val browseId: String get() = "VL$playlistId"
+    /** A Spotify playlist id is already a page id (`spotify:playlist:<id>`); only YouTube's take `VL`. */
+    val browseId: String get() = if (playlistId.startsWith("spotify:")) playlistId else "VL$playlistId"
 }
 
 /**

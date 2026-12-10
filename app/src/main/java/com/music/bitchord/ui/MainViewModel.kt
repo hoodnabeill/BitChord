@@ -34,6 +34,8 @@ import kotlin.coroutines.cancellation.CancellationException
 import com.music.bitchord.data.model.SPOTIFY_MISSING_PREFIX
 import com.music.bitchord.data.model.SPOTIFY_PENDING_PREFIX
 import com.music.bitchord.data.spotify.SPOTIFY_PAGE_PREFIX
+import com.music.bitchord.data.spotify.SpotifyMusicSource
+import com.music.bitchord.auth.SpotifyAuth
 import com.music.bitchord.data.spotify.SpotifyImporter
 import com.music.bitchord.data.spotify.SpotifyLibrary
 import com.music.bitchord.data.spotify.SpotifyTrack
@@ -1605,6 +1607,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
         // Resume or roll back an account switch that died mid-flight.
         recoverPendingAccountTransition()
+        followSpotifySession()
         viewModelScope.launch {
             // drop(1): the current value is just the count so far, not a play.
             PlaybackTracker.registeredPlays.drop(1).collect { homeStale = true }
@@ -1690,7 +1693,46 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** Whether the Spotify catalogue is the one on screen; see [followSpotifySession]. */
+    private var spotifyActive = false
+
+    /**
+     * Swaps the catalogue to Spotify while a Spotify session exists and back
+     * to YouTube Music when it ends, then reloads everything that belongs to
+     * the listener. The session flow also emits on every token refresh, so
+     * only a change of signed-in state reloads; the name is kept current.
+     */
+    private fun followSpotifySession() {
+        // Dispatched rather than immediate: started from [init], an immediate
+        // first emission would run before the properties declared after it exist.
+        viewModelScope.launch(Dispatchers.Main) {
+            SpotifyAuth.session.collect { session ->
+                val active = session != null
+                if (active != spotifyActive) {
+                    spotifyActive = active
+                    SpotifyMusicSource.install(active)
+                    clearListenerState()
+                    _signedIn.value = active || authStore.isSignedIn
+                    loadHome()
+                    if (_signedIn.value) {
+                        loadLibrary()
+                        loadPlaylists()
+                        if (!active) loadAccount()
+                    }
+                }
+                if (session != null) _account.value = spotifyAccount(session)
+            }
+        }
+    }
+
+    private fun spotifyAccount(session: SpotifyAuth.Session) =
+        Account(name = session.displayName.orEmpty(), email = "", thumbnailUrl = null)
+
     private fun loadAccount() {
+        if (SpotifyMusicSource.isActive) {
+            SpotifyAuth.session.value?.let { _account.value = spotifyAccount(it) }
+            return
+        }
         val identity = listenerKey()
         viewModelScope.launch {
             val account = YtMusicRepository.account().getOrNull()
@@ -1879,7 +1921,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         // The core feed plus one browse per supplement. Recently played is left
         // out: it has its own skeleton at the head of the page rather than the
         // one at the tail.
-        _homePendingShelves.value = 1 + YtMusicRepository.HOME_SUPPLEMENT_BROWSE_IDS.size
+        // YouTube's supplementary shelves have no place on a Spotify home.
+        val supplements = if (SpotifyMusicSource.isActive) emptyList() else YtMusicRepository.HOME_SUPPLEMENT_BROWSE_IDS
+        _homePendingShelves.value = 1 + supplements.size
         loadTopPicks(identity, rebuild = false)
         viewModelScope.launch {
             launch {
@@ -1913,7 +1957,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                         }
                 }
             }
-            YtMusicRepository.HOME_SUPPLEMENT_BROWSE_IDS.forEach { browseId ->
+            supplements.forEach { browseId ->
                 launch {
                     try {
                         YtMusicRepository.homeSupplement(browseId).onSuccess { shelves ->
@@ -1936,6 +1980,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
      */
     private fun loadTopPicks(identity: String?, rebuild: Boolean) {
         topPicksJob?.cancel()
+        // Top Picks are built from YouTube mixes and watch queues; on Spotify
+        // there is nothing to build them from, so the row stays empty (hidden).
+        if (SpotifyMusicSource.isActive) {
+            _topPicks.value = emptyList()
+            _topPicksLoading.value = false
+            return
+        }
         val file = File(getApplication<Application>().filesDir, TOP_PICKS_FILE)
         val slot = topPicksSlot()
         topPicksJob = viewModelScope.launch {
@@ -2836,6 +2887,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     ?: BrowseType.PLAYLIST
             browseId.startsWith(LocalGroups.PREFIX) -> LocalGroups.typeOf(browseId) ?: fallback
             browseId.startsWith(OfflinePlaylists.PREFIX) -> BrowseType.PLAYLIST
+            // Spotify pages are addressed by their URI, which says what they are.
+            browseId.startsWith("spotify:artist:") -> BrowseType.ARTIST
+            browseId.startsWith("spotify:album:") -> BrowseType.ALBUM
+            browseId.startsWith("spotify:playlist:") || browseId.startsWith("spotify:collection:") -> BrowseType.PLAYLIST
             browseId.startsWith("UC") -> BrowseType.ARTIST
             browseId.startsWith("MPREb") || browseId.startsWith("VLOLAK") || browseId.startsWith("OLAK") -> BrowseType.ALBUM
             browseId.startsWith("VL") || browseId.startsWith("PL") -> BrowseType.PLAYLIST
@@ -2897,7 +2952,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 it.browseId == browseId && it.songs is UiState.Loading
             } == true
         ) return
-        if (browseId.startsWith(SPOTIFY_PAGE_PREFIX)) {
+        // The old cookie-based import page, which matched each Spotify row to
+        // YouTube. With the Web API catalogue installed a Spotify playlist is
+        // an ordinary page read straight from Spotify.
+        if (browseId.startsWith(SPOTIFY_PAGE_PREFIX) && !SpotifyMusicSource.isActive) {
             openSpotifyPage(browseId, title, subtitle, thumbnailUrl)
             return
         }

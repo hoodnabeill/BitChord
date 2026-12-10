@@ -200,6 +200,17 @@ object SpotifyAuth {
         return _session.value?.accessToken
     }
 
+    /**
+     * The Web API answered 401 to [rejected]: refreshes it (unless another
+     * caller already has) and returns the token to retry with, or null when
+     * signed out or the refresh failed.
+     */
+    suspend fun refreshAfterRejection(rejected: String): String? {
+        val current = _session.value ?: return null
+        if (current.accessToken == rejected) refresh(current)
+        return _session.value?.accessToken?.takeIf { it != rejected }
+    }
+
     fun signOut() {
         _session.value = null
         _status.value = Status.Idle
