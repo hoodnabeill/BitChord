@@ -148,6 +148,18 @@ internal fun SpPlaylist.toUserPlaylist(): UserPlaylist? {
     )
 }
 
+/** An artist card, opening the artist's page; drawn like the artist cards on YouTube's Home. */
+internal fun SpArtist.toShelfItem(): ShelfItem? {
+    val artistId = id ?: return null
+    return ShelfItem(
+        title = name,
+        subtitle = "Artist",
+        thumbnailUrl = images.bestUrl(),
+        videoId = null,
+        browseId = SpotifyIds.ARTIST + artistId,
+    )
+}
+
 internal fun SpArtist.toBrowseItem(): BrowseItem? {
     val artistId = id ?: return null
     return BrowseItem(

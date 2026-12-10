@@ -3693,7 +3693,24 @@ private fun BitChordApp(
                                     // Kotlin will not smart-cast a public nullable
                                     // property declared in another module.
                                     val browseId = item.browseId
+                                    // On Spotify there is no station to start from a
+                                    // track, so a track card plays its shelf from that
+                                    // track: Recents and the top-tracks rows in order.
+                                    val shelfSongs = if (song != null && onSpotify) {
+                                        (visibleHomeState as? UiState.Success)?.data
+                                            ?.firstOrNull { it.title == shelfTitle }
+                                            ?.items?.mapNotNull(shelfSong)
+                                            .orEmpty()
+                                    } else {
+                                        emptyList()
+                                    }
+                                    val shelfIndex = shelfSongs.indexOfFirst { it.videoId == song?.videoId }
                                     when {
+                                        song != null && shelfIndex >= 0 -> playFrom(
+                                            shelfSongs,
+                                            shelfIndex,
+                                            QueueSource(shelfTitle, PlaybackSourceType.HOME),
+                                        )
                                         song != null -> playRadio(
                                             song,
                                             QueueSource(shelfTitle, PlaybackSourceType.HOME),
@@ -3720,7 +3737,8 @@ private fun BitChordApp(
                                 listenerName = account?.name,
                                 // Neither shelf is drawn without its callback.
                                 onTopPickClick = openTopPick.takeUnless { hideTopPicks },
-                                onMoodClick = playMood.takeUnless { hideHomeMoods },
+                                // Find Your Mood plays YouTube Music stations; hidden on Spotify.
+                                onMoodClick = playMood.takeUnless { hideHomeMoods || onSpotify },
                                 onMoodsShowAll = { navigator.push(AppRoute.Moods) },
                                 // Nothing on Home is seen while the greeting covers it.
                                 artworkMotion = artworkMotion,

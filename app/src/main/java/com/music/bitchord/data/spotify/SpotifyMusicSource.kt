@@ -73,10 +73,27 @@ object SpotifyMusicSource : MusicSource {
 
     // ---- Home -----------------------------------------------------------------
 
+    /**
+     * Home, from what Development Mode still lets an app read about its user:
+     * recent top tracks, top artists, their playlists, saved albums and
+     * all-time top tracks. Recently played arrives on its own, ahead of these
+     * ([homeRecentlyPlayed]). New releases, browse categories and an artist's
+     * top tracks are closed to new apps, so Home carries none of them.
+     *
+     * Each shelf loads on its own; one that fails is left out rather than
+     * failing the page, which only errors when every shelf does.
+     */
     override suspend fun home(): Result<HomeFeed> = call("home") {
         coroutineScope {
             val shelves = listOf(
                 async { trackShelf("Your top tracks") { topTracks("short_term", 20, 0) } },
+                async {
+                    optional {
+                        val items = req { topArtists("medium_term", 20, 0) }.items.filterNotNull()
+                            .mapNotNull { it.toShelfItem() }
+                        HomeShelf("Your top artists", items)
+                    }
+                },
                 async {
                     optional {
                         val items = req { myPlaylists(20, 0) }.items.filterNotNull().mapNotNull { it.toShelfItem() }

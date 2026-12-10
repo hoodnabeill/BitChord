@@ -88,6 +88,13 @@ internal interface SpotifyWebApi {
         @Query("offset") offset: Int,
     ): SpPaging<SpTrack>
 
+    @GET("me/top/artists")
+    suspend fun topArtists(
+        @Query("time_range") timeRange: String,
+        @Query("limit") limit: Int,
+        @Query("offset") offset: Int,
+    ): SpPaging<SpArtist>
+
     @GET("me/player/recently-played")
     suspend fun recentlyPlayed(@Query("limit") limit: Int): SpRecentlyPlayed
 
