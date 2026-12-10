@@ -101,6 +101,12 @@ object SpotifyPlayback : PlaybackController {
     /** How many of Spotify's upcoming tracks the queue sheet shows. */
     private const val QUEUE_PREVIEW = 50
 
+    /** How many tracks one Add to queue / Play next of a whole list hands Spotify. */
+    private const val MAX_BULK_QUEUE = 100
+
+    /** How long a fresh link is given to report the Spotify app's player. */
+    private const val STATE_WAIT_MS = 2_000L
+
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     private val position = PlaybackPosition()
@@ -246,13 +252,34 @@ object SpotifyPlayback : PlaybackController {
      * The Spotify context URI to play a page's songs in, for [playList]:
      * albums and playlists are their own URI, Liked Songs is the user's
      * collection. Null for anything else (artists, search, home shelves).
+     * A page id carrying YouTube's `VL` playlist prefix is read without it, as
+     * [SpotifyIds.idOf] reads it.
      */
-    fun contextUriFor(browseId: String?): String? = when {
-        browseId == null -> null
-        browseId.startsWith(SpotifyIds.ALBUM) || browseId.startsWith(SpotifyIds.PLAYLIST) -> browseId
-        browseId == SpotifyIds.LIKED_SONGS ->
-            SpotifyAuth.session.value?.userId?.let { "spotify:user:$it:collection" }
-        else -> null
+    fun contextUriFor(browseId: String?): String? {
+        val id = browseId?.removePrefix("VL") ?: return null
+        return when {
+            SpotifyIds.idOf(id, SpotifyIds.ALBUM) != null || SpotifyIds.idOf(id, SpotifyIds.PLAYLIST) != null -> id
+            id == SpotifyIds.LIKED_SONGS ->
+                SpotifyAuth.session.value?.userId?.let { "spotify:user:$it:collection" }
+            else -> null
+        }
+    }
+
+    /**
+     * The shuffle the next [playList] starts with: on for a page's Shuffle
+     * button, off for its Play button (a release played in its own order),
+     * null to keep whatever the Spotify app is set to. Spotify's shuffle is
+     * one setting for the whole player, so it is set before the list starts.
+     */
+    private var shuffleForNextPlay: Boolean? = null
+
+    /** See [shuffleForNextPlay]; the Spotify side of `QueueShuffle.enableForNextQueue` / `disableForNextQueue`. */
+    fun setShuffleForNextPlay(on: Boolean) {
+        shuffleForNextPlay = on
+        if (_shuffling.value != on) {
+            _shuffling.value = on
+            spotifyQueueFor = null
+        }
     }
 
     /**
@@ -260,10 +287,22 @@ object SpotifyPlayback : PlaybackController {
      * playlist in its page order), otherwise as a list of its own.
      */
     suspend fun playList(songs: List<Song>, startIndex: Int, contextUri: String?) {
+        val shuffle = shuffleForNextPlay
+        shuffleForNextPlay = null
         val tapped = songs.getOrNull(startIndex)
-        val playable = songs.filter { it.videoId.startsWith(SpotifyIds.TRACK) }
-        if (playable.isEmpty()) return
-        val index = tapped?.let { playable.indexOf(it) }?.takeIf { it >= 0 } ?: 0
+        val inOrder = songs.filter { it.videoId.startsWith(SpotifyIds.TRACK) }
+        if (inOrder.isEmpty()) return
+        val tappedIndex = tapped?.let { inOrder.indexOf(it) }?.takeIf { it >= 0 } ?: 0
+        // A list of its own asked to shuffle leads with the tapped track and
+        // follows it with the rest at random, as BitChord's own queue does, so
+        // the order holds even where BitChord walks the list itself. A context
+        // is shuffled by the Spotify app.
+        val playable = if (shuffle == true && contextUri == null && inOrder.size > 1) {
+            listOf(inOrder[tappedIndex]) + inOrder.filterIndexed { i, _ -> i != tappedIndex }.shuffled()
+        } else {
+            inOrder
+        }
+        val index = if (playable === inOrder) tappedIndex else 0
         val target = playable[index].videoId
         val request = ++requestGeneration
 
@@ -289,9 +328,15 @@ object SpotifyPlayback : PlaybackController {
         }
         val player = remote.playerApi
 
+        // Set before the list starts, so Spotify builds its order with it. An
+        // idle Spotify app can refuse it; it is then sent again once playing.
+        val shuffleUnapplied = shuffle != null && !player.setShuffle(shuffle).awaitOk("set shuffle")
+        if (request != requestGeneration) return
+
         if (contextUri != null) {
             mode = Mode.CONTEXT
             if (player.play(contextUri).awaitOk("play context")) {
+                if (shuffle != null && shuffleUnapplied) player.setShuffle(shuffle).awaitOk("set shuffle")
                 if (index > 0) player.skipToIndex(contextUri, index).awaitOk("skip to index")
                 if (request == requestGeneration) correctLanding(contextUri, target, request)
                 return
@@ -309,6 +354,7 @@ object SpotifyPlayback : PlaybackController {
             }
             return
         }
+        if (shuffle != null && shuffleUnapplied) player.setShuffle(shuffle).awaitOk("set shuffle")
         if (playable.size > 1 && request == requestGeneration) handOverList(playable, index, request)
     }
 
@@ -354,6 +400,43 @@ object SpotifyPlayback : PlaybackController {
             _messages.tryEmit(R.string.spotify_play_failed)
         }
         return ok
+    }
+
+    /**
+     * Whether the Spotify app has a track loaded (playing or paused) to queue
+     * behind. Connects first when needed, and gives the link a moment to
+     * report its player. Null if Spotify can't be reached (and says why).
+     */
+    suspend fun hasTrackLoaded(): Boolean? {
+        SpotifyRemote.remote?.let { if (SpotifyRemote.playerState.value?.track != null) return true }
+        connectedRemote() ?: return null
+        val reported = withTimeoutOrNull(STATE_WAIT_MS) { SpotifyRemote.playerState.first { it != null } }
+        return reported?.track != null
+    }
+
+    /**
+     * Adds a whole album, playlist or selection to the Spotify app's queue,
+     * one track after another in their order, behind whatever is queued
+     * already (Spotify has one queue, so Add to queue and Play next both land
+     * there). At most [MAX_BULK_QUEUE] tracks. Returns how many were added;
+     * says why when none could be.
+     */
+    suspend fun enqueueAll(songs: List<Song>): Int {
+        val uris = songs.map { it.videoId }.filter { it.startsWith(SpotifyIds.TRACK) }.take(MAX_BULK_QUEUE)
+        if (uris.isEmpty()) return 0
+        val player = connectedRemote()?.playerApi ?: return 0
+        var added = 0
+        for (uri in uris) {
+            if (!player.queue(uri).awaitOk("queue")) break
+            added++
+        }
+        if (added == 0) {
+            _messages.tryEmit(R.string.spotify_play_failed)
+        } else {
+            spotifyQueueFor = null
+            remoteState?.track?.uri?.let { if (_shuffling.value || mode == Mode.NONE) refreshSpotifyQueue(it) }
+        }
+        return added
     }
 
     /** Whether Previous would restart the current track rather than go back one. */

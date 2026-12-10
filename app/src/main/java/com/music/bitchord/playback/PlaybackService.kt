@@ -8631,15 +8631,6 @@ class PlaybackService : MediaLibraryService() {
         mediaSession
 
     /**
-     * Called by Android when the user swipes this app's task away from the
-     * recent apps screen.
-     *
-     * When [AppSettings.stopOnTaskRemoved] is on we stop the player and let the
-     * service die naturally; otherwise we leave it running in the background so
-     * music continues past the swipe, which is the default Android behaviour for
-     * a foreground-service-backed media session.
-     */
-    /**
      * Signed in to Spotify, the Spotify app plays the music and posts its own
      * media notification, so this service's would be a second one for the
      * same song. Held back then — unless Media3 needs it to bring the service
@@ -8650,6 +8641,15 @@ class PlaybackService : MediaLibraryService() {
         super.onUpdateNotification(session, startInForegroundRequired)
     }
 
+    /**
+     * Called by Android when the user swipes this app's task away from the
+     * recent apps screen.
+     *
+     * When [AppSettings.stopOnTaskRemoved] is on we stop the player and let the
+     * service die naturally; otherwise we leave it running in the background so
+     * music continues past the swipe, which is the default Android behaviour for
+     * a foreground-service-backed media session.
+     */
     override fun onTaskRemoved(rootIntent: Intent?) {
         super.onTaskRemoved(rootIntent)
         if (AppSettings.stopOnTaskRemoved.value) {

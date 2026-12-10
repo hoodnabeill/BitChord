@@ -2051,6 +2051,32 @@ private fun BitChordApp(
         if (songs.isNotEmpty()) {
             scope.launch {
                 if (refusedByHost()) return@launch
+                if (onSpotify) {
+                    when (SpotifyPlayback.hasTrackLoaded()) {
+                        // Spotify can't be reached; it has said why.
+                        null -> return@launch
+                        // The Spotify app has nothing loaded to queue behind:
+                        // start here, as on a silent player below.
+                        false -> {
+                            play(songs, 0)
+                            return@launch
+                        }
+                        true -> Unit
+                    }
+                    // Onto the Spotify app's own queue, behind what is playing,
+                    // without touching it.
+                    val added = SpotifyPlayback.enqueueAll(songs)
+                    if (added > 0) {
+                        showQueueNotice(
+                            context.resources.getQuantityString(
+                                if (next) R.plurals.songs_will_play_next else R.plurals.songs_added_to_queue,
+                                added,
+                                added,
+                            ),
+                        )
+                    }
+                    return@launch
+                }
                 val c = controller
                 if (c == null || c.mediaItemCount == 0) {
                     // Nothing to queue behind. "Add to queue" on a silent
@@ -2846,15 +2872,33 @@ private fun BitChordApp(
                     }
                 }
             },
+            // The Spotify app's queue can't be edited through App Remote, and
+            // the rows come from it rather than from BitChord's idle player,
+            // so an edit on Spotify is answered on the notice strip instead.
             onRemoveFromQueue = { index ->
                 val queueSong = player.queue.getOrNull(index)
                 val c = controller
-                if (c != null && queueSong != null) scope.launch { c.removeQueueItemWithUndo(index, queueSong) }
+                if (onSpotify) {
+                    showQueueNotice(context.getString(R.string.spotify_queue_read_only))
+                } else if (c != null && queueSong != null) {
+                    scope.launch { c.removeQueueItemWithUndo(index, queueSong) }
+                }
             },
-            onQueueSwipeToQueue = { index, queueSong -> controller?.moveQueueEntryToUser(index, queueSong) ?: false },
+            onQueueSwipeToQueue = { index, queueSong ->
+                if (onSpotify) {
+                    showQueueNotice(context.getString(R.string.spotify_queue_read_only))
+                    false
+                } else {
+                    controller?.moveQueueEntryToUser(index, queueSong) ?: false
+                }
+            },
             onQueueBulkAction = performQueueBulkAction,
             onQueueRemoveEntries = { entries ->
-                controller?.removeQueueEntriesWithUndo(entries)
+                if (onSpotify) {
+                    showQueueNotice(context.getString(R.string.spotify_queue_read_only))
+                } else {
+                    controller?.removeQueueEntriesWithUndo(entries)
+                }
                 Unit
             },
             onQueueAddAllToPlaylist = { songs ->
@@ -2869,12 +2913,19 @@ private fun BitChordApp(
                     onAction = {
                         val token = queueUndo?.token
                         val c = controller
-                        if (c != null && token != null) scope.launch { c.undoQueueEdit(token) }
+                        if (!onSpotify && c != null && token != null) scope.launch { c.undoQueueEdit(token) }
                     },
                 )
             },
             onMoveInQueue = { from, to -> playbackController.moveQueueItem(from, to) },
-            onQueueDragActiveChange = { active -> controller?.setQueueDragActive(active) },
+            onQueueDragActiveChange = { active ->
+                if (onSpotify) {
+                    // A dragged row settles back where it was (see SpotifyPlayback.moveQueueItem).
+                    if (active) showQueueNotice(context.getString(R.string.spotify_queue_read_only))
+                } else {
+                    controller?.setQueueDragActive(active)
+                }
+            },
             onQueueSongMenu = { _, queueSong ->
                 menuFromQueue = true
                 menuFromPlayer = true
@@ -3531,6 +3582,7 @@ private fun BitChordApp(
                                         // Play is the release in order, so a shuffle left on
                                         // from the last queue goes off before this one is built.
                                         QueueShuffle.disableForNextQueue()
+                                        if (onSpotify) SpotifyPlayback.setShuffleForNextPlay(false)
                                         playDetailSongs(songs, 0)
                                     }
                                 },
@@ -3540,6 +3592,7 @@ private fun BitChordApp(
                                         // as it is set — the random pick here only decides
                                         // which track leads it.
                                         QueueShuffle.enableForNextQueue()
+                                        if (onSpotify) SpotifyPlayback.setShuffleForNextPlay(true)
                                         playDetailSongs(songs, songs.indices.random())
                                     }
                                 },
@@ -5496,6 +5549,7 @@ private fun BitChordApp(
                 onAddToQueue = act(addSongsToQueue),
                 onPlay = act { songs ->
                     QueueShuffle.disableForNextQueue()
+                    if (onSpotify) SpotifyPlayback.setShuffleForNextPlay(false)
                     play(songs, 0)
                 }.takeIf { target.fromCard },
                 onShuffle = act { songs ->
@@ -5503,6 +5557,7 @@ private fun BitChordApp(
                     // is built, so it is built shuffled rather than played
                     // out of order.
                     QueueShuffle.enableForNextQueue()
+                    if (onSpotify) SpotifyPlayback.setShuffleForNextPlay(true)
                     play(songs, songs.indices.random())
                 }.takeIf { target.fromCard },
                 onAddToPlaylists = if (target.type == BrowseType.ALBUM && target.browseId != null && signedIn) {

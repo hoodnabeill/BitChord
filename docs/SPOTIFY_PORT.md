@@ -473,3 +473,11 @@ controls that have no Spotify equivalent (e.g. music-video toggle, dislike).
   buttons, so a BitChord session over it would be a second notification and a
   second media-button target. `PlaybackService` stays idle on Spotify and its
   `onUpdateNotification` holds BitChord's notification back.
+- **Queue and shuffle on Spotify:** Add to queue / Play next, for one song or
+  a whole list (capped at 100 tracks), go onto the Spotify app's own queue
+  through App Remote (`queue(uri)`); a list starts playing instead only when
+  the Spotify app has nothing loaded. A page's Shuffle and Play buttons set
+  Spotify's shuffle on or off (`SpotifyPlayback.setShuffleForNextPlay`) before
+  the list starts. App Remote can't remove or reorder queued tracks, so the
+  queue sheet's remove, swipe-to-queue, bulk remove and drag answer with a
+  notice on Spotify and leave BitChord's idle player alone.
