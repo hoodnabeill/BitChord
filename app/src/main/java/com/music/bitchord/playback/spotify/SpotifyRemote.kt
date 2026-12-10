@@ -2,6 +2,8 @@ package com.music.bitchord.playback.spotify
 
 import android.app.Activity
 import android.content.Context
+import android.content.ContextWrapper
+import java.lang.ref.WeakReference
 import androidx.annotation.StringRes
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ProcessLifecycleOwner
@@ -84,6 +86,13 @@ object SpotifyRemote {
         private set
 
     private var appContext: Context? = null
+
+    /**
+     * The activity that last called [start], kept weakly: Spotify's "allow"
+     * screen can only be opened from an activity, and a play request (which
+     * has no activity of its own) uses this one while it is still alive.
+     */
+    private var lastActivity: WeakReference<Activity>? = null
     private var wanted = false
     private var generation = 0
     private var failures = 0
@@ -107,7 +116,12 @@ object SpotifyRemote {
         if (remote?.isConnected == true) return@onMain
         retryJob?.cancel()
         if (remote != null) dropLink()
-        connect(context, interactive = context is Activity)
+        // Compose's LocalContext is usually a wrapper (locale, theme) around
+        // the activity, not the activity itself: unwrap it, or Spotify's
+        // one-time "allow" screen is never offered and every connect is refused.
+        val activity = context.findActivity()
+        if (activity != null) lastActivity = WeakReference(activity)
+        connect(activity ?: context, interactive = activity != null)
     }
 
     /** Closes the link and stops reconnecting, on sign-out. */
@@ -127,11 +141,14 @@ object SpotifyRemote {
      */
     suspend fun awaitConnected(timeoutMs: Long): SpotifyAppRemote? = withContext(Dispatchers.Main.immediate) {
         remote?.takeIf { it.isConnected }?.let { return@withContext it }
-        val context = appContext ?: return@withContext null
+        val activity = lastActivity?.get()?.takeUnless { it.isFinishing || it.isDestroyed }
+        val context = activity ?: appContext ?: return@withContext null
         if (_connection.value != Connection.Connecting) {
             retryJob?.cancel()
             wanted = true
-            connect(context, interactive = false)
+            // A tap on a song while the app is on screen may show Spotify's
+            // "allow" screen; it is skipped when Spotify already allowed it.
+            connect(context, interactive = activity != null && appOnScreen())
         }
         withTimeoutOrNull(timeoutMs) {
             _connection.first { it != Connection.Connecting && it != Connection.Idle }
@@ -232,6 +249,12 @@ object SpotifyRemote {
         remote?.let { runCatching { SpotifyAppRemote.disconnect(it) } }
         remote = null
         _playerState.value = null
+    }
+
+    private tailrec fun Context.findActivity(): Activity? = when (this) {
+        is Activity -> this
+        is ContextWrapper -> baseContext.findActivity()
+        else -> null
     }
 
     private fun onMain(block: () -> Unit) {
