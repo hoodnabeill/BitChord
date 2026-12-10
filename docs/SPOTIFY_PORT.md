@@ -481,3 +481,31 @@ controls that have no Spotify equivalent (e.g. music-video toggle, dislike).
   the list starts. App Remote can't remove or reorder queued tracks, so the
   queue sheet's remove, swipe-to-queue, bulk remove and drag answer with a
   notice on Spotify and leave BitChord's idle player alone.
+
+## 10. What is switched off (in place)
+
+- **`APP/PortFeatures.kt`** – one object of `false` flags: `downloads`,
+  `equalizer`, `automix`, `musicVideo`, `audioPipeline`, `youtubeSettings`,
+  `listenTogether`, `localMusic`, `upstreamUpdates`. Each hides its feature at
+  the entry point (settings row or category, menu row, library link, top-bar
+  button, player surface, the search source switcher); the code behind stays
+  and comes back if the flag is turned on.
+- Settings categories with nothing left on Spotify (Downloads, Playback,
+  Local music) drop out through `SettingsCategory.available`, which `shows()`
+  also checks, so search can't reach their rows either. Playback's rows all
+  drive BitChord's own audio (output, loudness, crossfade, Automix, skip
+  silence, spatial audio, sleep-timer fade, equaliser); shuffle, repeat and
+  autoplay live in the player and go to Spotify.
+- Stored settings that would start background work (playlist sync, liked-song
+  downloads, Automix models) read as off in `AppSettings` whatever was saved.
+- The sleep timer pauses Spotify: `PlaybackService.pauseActiveForSleep()` for
+  a timed one, `SpotifyPlayback.onRemoteState` for "after this song".
+- Share sends `open.spotify.com` links (`SpotifyIds.webUrl`).
+- The manifest no longer declares upstream's YouTube Music / youtu.be links,
+  Listen Together invites, Share-to-BitChord or "Open with" for audio files.
+- Innertube and `YtMusicRepository` are **kept**: about 35 files still use
+  them (playback service, view model, lyrics through `YouTubeLyrics`, Android
+  Auto, stats). Removing them is a later clean-up once those callers move.
+- The app installs as BitChord Spot (`com.hood.bitchordspot`, `dev` flavor);
+  the Kotlin package stays `com.music.bitchord`. Credits and licences are in
+  `NOTICE.md`.

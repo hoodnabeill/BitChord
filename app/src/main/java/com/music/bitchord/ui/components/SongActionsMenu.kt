@@ -4,6 +4,7 @@ import com.music.bitchord.ui.icons.BrokenHeart
 import com.music.bitchord.ui.icons.SfIcons
 import com.music.bitchord.ui.components.trackArtSize
 import androidx.compose.ui.layout.ContentScale
+import com.music.bitchord.PortFeatures
 import com.music.bitchord.R
 
 import android.net.Uri
@@ -337,7 +338,8 @@ fun SongActionsMenu(
                 onClick = onAddToQueue,
             )
         }
-        DownloadRow(song, palette, isOffline, onDownload)
+        // No downloads on Spotify: the row is left out. See PortFeatures.
+        if (PortFeatures.downloads) DownloadRow(song, palette, isOffline, onDownload)
         onRemoveFromCache?.let {
             ActionRow(
                 icon = SfIcons.Trash,

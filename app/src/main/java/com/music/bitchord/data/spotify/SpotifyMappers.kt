@@ -35,6 +35,22 @@ internal object SpotifyIds {
     /** The bare Spotify id behind [browseId], whichever page prefix it carries; null if it isn't one of [prefix]. */
     fun idOf(browseId: String, prefix: String): String? =
         browseId.removePrefix("VL").takeIf { it.startsWith(prefix) }?.removePrefix(prefix)?.takeIf { it.isNotBlank() }
+
+    /**
+     * The open.spotify.com link for a track, album, artist or playlist URI, which
+     * is what Share sends; null for anything else (Liked Songs has no public page).
+     */
+    fun webUrl(uri: String): String? {
+        val kind = when {
+            uri.startsWith(TRACK) -> "track"
+            uri.startsWith(ALBUM) -> "album"
+            uri.startsWith(ARTIST) -> "artist"
+            uri.removePrefix("VL").startsWith(PLAYLIST) -> "playlist"
+            else -> return null
+        }
+        val id = uri.removePrefix("VL").substringAfterLast(':').takeIf { it.isNotBlank() } ?: return null
+        return "https://open.spotify.com/$kind/$id"
+    }
 }
 
 internal fun List<SpImage>.bestUrl(): String? =

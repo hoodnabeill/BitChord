@@ -78,6 +78,8 @@ object AppUpdateChecker {
 
     suspend fun check() = withContext(Dispatchers.IO) {
         runCatching {
+            // Upstream's releases are the original app, not this Spotify build.
+            if (!com.music.bitchord.PortFeatures.upstreamUpdates) return@runCatching
             val request = Request.Builder().url(LATEST_RELEASE_URL).build()
             val body = Http.client.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) null else response.body?.string()

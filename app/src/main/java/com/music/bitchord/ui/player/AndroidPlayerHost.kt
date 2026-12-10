@@ -137,7 +137,9 @@ class AndroidPlayerHost(context: Context) : PlayerHost {
     @Composable
     override fun CanvasVideo(spec: CanvasVideoSpec, modifier: Modifier) = AndroidCanvasVideo(spec, modifier)
 
-    override val musicVideoSupported: Boolean get() = true
+    // Off in the Spotify build: the Spotify app plays audio only, so the player
+    // keeps every video surface out (see PlayerHost.musicVideoSupported).
+    override val musicVideoSupported: Boolean get() = com.music.bitchord.PortFeatures.musicVideo
 
     @Composable
     override fun MusicVideo(videoId: String, fit: Boolean, onRenderedChanged: (Boolean) -> Unit, modifier: Modifier) =

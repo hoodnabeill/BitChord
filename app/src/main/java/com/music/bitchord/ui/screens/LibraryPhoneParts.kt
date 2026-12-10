@@ -15,6 +15,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.music.bitchord.PortFeatures
 import com.music.bitchord.R
 import com.music.bitchord.sharedui.resources.Res
 import com.music.bitchord.sharedui.resources.spotify_logo
@@ -54,34 +55,36 @@ fun libraryLinks(): List<LibraryLink> {
         icon = icon,
     )
     return listOfNotNull(
+        // Nothing can be downloaded on Spotify. See PortFeatures.
         link(
             stringResource(R.string.downloads),
             stringResource(R.string.downloaded_songs),
             "local:downloads",
-        ),
+        ).takeIf { PortFeatures.downloads },
+        // Device files play only in BitChord's own player. See PortFeatures.
         link(
             stringResource(R.string.local_music),
             stringResource(R.string.audio_files_on_device),
             "local:all",
-        ),
+        ).takeIf { PortFeatures.localMusic },
         // Opt-in from Settings → Storage: what the song cache is holding from
         // YouTube and JioSaavn. See [com.music.bitchord.playback.AudioCache.cachedSongs].
         link(
             stringResource(R.string.cached_songs),
             stringResource(R.string.cached_songs_subtitle),
             CACHE_FOLDER_BROWSE_ID,
-        ).takeIf { showCacheFolder },
+        ).takeIf { showCacheFolder && PortFeatures.audioPipeline },
         // Only once set up in Sources; unconfigured, they'd just be dead ends.
         link(
             stringResource(R.string.webdav),
             stringResource(R.string.webdav_subtitle),
             com.music.bitchord.data.webdav.WebDavConfig.BROWSE_ID,
-        ).takeIf { webdavConfigured.isNotBlank() },
+        ).takeIf { webdavConfigured.isNotBlank() && PortFeatures.localMusic },
         link(
             stringResource(R.string.smb),
             stringResource(R.string.smb_subtitle),
             com.music.bitchord.data.smb.SmbConfig.BROWSE_ID,
-        ).takeIf { smbHost.isNotBlank() && smbShare.isNotBlank() },
+        ).takeIf { smbHost.isNotBlank() && smbShare.isNotBlank() && PortFeatures.localMusic },
         // Only while signed in to Spotify in Settings → Accounts; it opens that
         // account's playlists rather than a browse page.
         link(

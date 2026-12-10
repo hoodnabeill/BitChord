@@ -7495,6 +7495,12 @@ class PlaybackService : MediaLibraryService() {
      * destination is actually sounding: the phone, Cast, or the watch.
      */
     private fun pauseActiveForSleep() {
+        // Signed in to Spotify, the Spotify app is what is sounding and this
+        // service's player sits idle: the timer pauses Spotify instead.
+        if (com.music.bitchord.playback.spotify.SpotifyPlayback.ownsPlayback) {
+            com.music.bitchord.playback.spotify.SpotifyPlayback.pause()
+            return
+        }
         sleepPauseTarget(mediaSession?.player, player)?.pause()
     }
 

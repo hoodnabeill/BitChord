@@ -132,6 +132,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.viewinterop.AndroidView
 import com.music.bitchord.AppIcon
+import com.music.bitchord.PortFeatures
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
@@ -434,7 +435,8 @@ fun SettingsScreen(
     // rows that answer from all of them, as the single page Settings once was.
     val search = SettingsSearch(if (section == null) searchQuery else "", inPage = section != null)
     val searching = section == null && searchQuery.isNotBlank()
-    fun shows(category: SettingsCategory) = section == category || searching
+    // A category with nothing left in it on Spotify is never drawn, searched or not.
+    fun shows(category: SettingsCategory) = category.available && (section == category || searching)
     val watchAvailable = remember { WatchInstaller.available(context) }
 
     // What is left after a keystroke is a different list, and the offset the
@@ -498,7 +500,7 @@ fun SettingsScreen(
                 // five signed-in people, and being signed in is the whole of what
                 // the row needs before it will do anything.
                 val listenTogetherTitle = stringResource(R.string.listen_together)
-                row(listenTogetherTitle, "jam", "party", "sync", "friends") {
+                if (PortFeatures.listenTogether) row(listenTogetherTitle, "jam", "party", "sync", "friends") {
                     SettingsRow(
                         icon = SfIcons.Groups,
                         title = listenTogetherTitle,
@@ -517,7 +519,9 @@ fun SettingsScreen(
             // above lists that as the module's own row now. Lossless itself is no
             // longer a setting at all — see
             // [SourceResolver.requestForNow][com.music.bitchord.data.sources.SourceResolver.requestForNow].
-            SearchableSettingsGroup(search, header = stringResource(R.string.audio_quality)) {
+            // Stream quality, sources and Dolby Atmos choose what BitChord's own
+            // player fetches; the Spotify app plays instead. See PortFeatures.
+            if (PortFeatures.audioPipeline) SearchableSettingsGroup(search, header = stringResource(R.string.audio_quality)) {
                 val sourceTitle = stringResource(R.string.source)
                 val sourceSubtitle = stringResource(R.string.sources_subtitle)
                 row(sourceTitle, sourceSubtitle, "addon", "lossless") {
@@ -825,7 +829,7 @@ fun SettingsScreen(
             val automixTitle = stringResource(R.string.automix)
             val artTransitionTitle = stringResource(R.string.automix_art_transition)
             val miniArtTransitionTitle = stringResource(R.string.automix_mini_art_transition)
-            row(
+            if (PortFeatures.automix) row(
                 automixTitle, "crossfade", "smart fade", "mix",
                 artTransitionTitle.takeIf { smartFade }, miniArtTransitionTitle.takeIf { smartFade },
             ) {
@@ -871,7 +875,7 @@ fun SettingsScreen(
             // and this row lets them be fetched ahead of time, retried after
             // a failure, or removed to free the space.
             val automixModelTitle = stringResource(R.string.automix_model)
-            row(automixModelTitle, "automix", "model", "download", "storage", "free space") {
+            if (PortFeatures.automix) row(automixModelTitle, "automix", "model", "download", "storage", "free space") {
                 val modelMb = (AutomixModels.totalBytes / 1_000_000).toInt()
                 when (val model = automixModels) {
                     is AutomixModels.State.Downloading -> SettingsRow(
@@ -925,7 +929,7 @@ fun SettingsScreen(
                 }
             }
             val automixPerformanceTitle = stringResource(R.string.automix_performance)
-            row(automixPerformanceTitle, "cpu", "battery") {
+            if (PortFeatures.automix) row(automixPerformanceTitle, "cpu", "battery") {
                 BypassedByBitPerfect(bitPerfectReady) {
                     SettingsRow(
                         icon = SfIcons.Tune,
@@ -1013,7 +1017,7 @@ fun SettingsScreen(
             // keeps its row — but one level in, at the foot of the equaliser
             // screen, rather than as a second equaliser entry alongside ours.
             val equalizerTitle = stringResource(R.string.equalizer)
-            row(equalizerTitle, "eq", "bass", "treble") {
+            if (PortFeatures.equalizer) row(equalizerTitle, "eq", "bass", "treble") {
                 BypassedByBitPerfect(bitPerfectReady) {
                     SettingsRow(
                         icon = SfIcons.Tune,
@@ -1027,7 +1031,7 @@ fun SettingsScreen(
 
         if (shows(SettingsCategory.CONTENT_PREFERENCES)) SearchableSettingsGroup(search, header = stringResource(R.string.content_preferences)) {
             val preferMusicOnlyTitle = stringResource(R.string.prefer_music_only)
-            row(preferMusicOnlyTitle, "video", "audio", "music video", "convert", "song") {
+            if (PortFeatures.musicVideo) row(preferMusicOnlyTitle, "video", "audio", "music video", "convert", "song") {
                 SettingsRow(
                     icon = SfIcons.Video,
                     title = preferMusicOnlyTitle,
@@ -1056,7 +1060,7 @@ fun SettingsScreen(
                 )
             }
             val hideHomeVideosTitle = stringResource(R.string.hide_home_videos)
-            row(hideHomeVideosTitle, "video", "music video", "feed", "home") {
+            if (PortFeatures.musicVideo) row(hideHomeVideosTitle, "video", "music video", "feed", "home") {
                 SettingsRow(
                     icon = SfIcons.VisibilityOff,
                     title = hideHomeVideosTitle,
@@ -1085,7 +1089,7 @@ fun SettingsScreen(
                 )
             }
             val hideHomeMoodsTitle = stringResource(R.string.hide_home_moods)
-            row(hideHomeMoodsTitle, "mood", "moods", "find your mood", "feed", "home") {
+            if (PortFeatures.youtubeSettings) row(hideHomeMoodsTitle, "mood", "moods", "find your mood", "feed", "home") {
                 SettingsRow(
                     icon = SfIcons.Star,
                     title = hideHomeMoodsTitle,
@@ -1099,7 +1103,7 @@ fun SettingsScreen(
                 )
             }
             val squareVideoThumbnailsTitle = stringResource(R.string.square_video_thumbnails)
-            row(squareVideoThumbnailsTitle, "video", "thumbnail", "cover", "artwork", "player") {
+            if (PortFeatures.musicVideo) row(squareVideoThumbnailsTitle, "video", "thumbnail", "cover", "artwork", "player") {
                 SettingsRow(
                     icon = SfIcons.Apps,
                     title = squareVideoThumbnailsTitle,
@@ -1565,7 +1569,7 @@ fun SettingsScreen(
         val cacheLimitLabel = if (cacheUnlimited) unlimitedLabel else formatCacheSize(cacheLimitMb)
         if (shows(SettingsCategory.STORAGE)) SearchableSettingsGroup(search, header = stringResource(R.string.storage)) {
             val showCacheFolderTitle = stringResource(R.string.show_cache_folder)
-            row(showCacheFolderTitle, "cache", "cached songs", "library", "folder") {
+            if (PortFeatures.audioPipeline) row(showCacheFolderTitle, "cache", "cached songs", "library", "folder") {
                 SettingsRow(
                     icon = SfIcons.Cached,
                     title = showCacheFolderTitle,
@@ -1580,7 +1584,7 @@ fun SettingsScreen(
                 )
             }
             val songCacheLimitTitle = stringResource(R.string.song_cache_limit)
-            row(songCacheLimitTitle, "cache", "space", "unlimited") {
+            if (PortFeatures.audioPipeline) row(songCacheLimitTitle, "cache", "space", "unlimited") {
                 SliderRow(
                     icon = SfIcons.Storage,
                     title = songCacheLimitTitle,
@@ -1601,7 +1605,7 @@ fun SettingsScreen(
                 )
             }
             val clearSongCacheTitle = stringResource(R.string.clear_song_cache)
-            row(clearSongCacheTitle, "cache", "free space") {
+            if (PortFeatures.audioPipeline) row(clearSongCacheTitle, "cache", "free space") {
                 SettingsRow(
                     icon = SfIcons.DeleteSweep,
                     title = clearSongCacheTitle,
@@ -1712,7 +1716,8 @@ fun SettingsScreen(
                 )
             }
             val dontRepeatSongsTitle = stringResource(R.string.dont_repeat_songs)
-            row(dontRepeatSongsTitle, "radio", "suggestions") {
+            // BitChord's YouTube radio; on Spotify the Spotify app picks what follows.
+            if (PortFeatures.youtubeSettings) row(dontRepeatSongsTitle, "radio", "suggestions") {
                 SettingsRow(
                     icon = SfIcons.History,
                     title = dontRepeatSongsTitle,
@@ -1727,7 +1732,8 @@ fun SettingsScreen(
                 )
             }
             val stopMusicOnCloseTitle = stringResource(R.string.stop_music_on_close)
-            row(stopMusicOnCloseTitle, "notification", "background") {
+            // Stops BitChord's own player; the Spotify app plays on regardless.
+            if (PortFeatures.audioPipeline) row(stopMusicOnCloseTitle, "notification", "background") {
                 SettingsRow(
                     icon = SfIcons.MusicOff,
                     title = stopMusicOnCloseTitle,
@@ -1757,7 +1763,7 @@ fun SettingsScreen(
                 )
             }
             val listenTogetherButtonTitle = stringResource(R.string.show_listen_together_button)
-            row(listenTogetherButtonTitle, "party", "jam", "output", "headphones", "player") {
+            if (PortFeatures.listenTogether) row(listenTogetherButtonTitle, "party", "jam", "output", "headphones", "player") {
                 SettingsRow(
                     icon = SfIcons.Groups,
                     title = listenTogetherButtonTitle,
@@ -1817,7 +1823,7 @@ fun SettingsScreen(
                 )
             }
             val smartAlignmentTitle = stringResource(R.string.smart_version_alignment)
-            row(smartAlignmentTitle, "alignment", "sync", "waveform", "video", "audio", "skit", "intro") {
+            if (PortFeatures.musicVideo) row(smartAlignmentTitle, "alignment", "sync", "waveform", "video", "audio", "skit", "intro") {
                 SettingsRow(
                     icon = SfIcons.GraphicEq,
                     title = smartAlignmentTitle,
@@ -1832,7 +1838,7 @@ fun SettingsScreen(
                 )
             }
             val bestPartTitle = stringResource(R.string.show_best_part)
-            row(bestPartTitle, "best part", "chorus", "skip", "replayed", "highlight") {
+            if (PortFeatures.youtubeSettings) row(bestPartTitle, "best part", "chorus", "skip", "replayed", "highlight") {
                 SettingsRow(
                     icon = SfIcons.MusicNote,
                     title = bestPartTitle,
@@ -1847,7 +1853,7 @@ fun SettingsScreen(
                 )
             }
             val showNerdStatsTitle = stringResource(R.string.show_nerd_stats)
-            row(showNerdStatsTitle, "debug", "bitrate", "codec") {
+            if (PortFeatures.audioPipeline) row(showNerdStatsTitle, "debug", "bitrate", "codec") {
                 SettingsRow(
                     icon = SfIcons.BarChart,
                     title = showNerdStatsTitle,
@@ -3080,6 +3086,22 @@ enum class SettingsCategory(@param:StringRes val title: Int) {
             MISCELLANEOUS -> SfIcons.Miscellaneous
             LANGUAGE -> SfIcons.Language
         }
+
+    /**
+     * False for a category with nothing left in it on Spotify: Downloads;
+     * Playback, whose rows all drive BitChord's own audio pipeline (output,
+     * loudness, crossfade, Automix, skip silence, spatial audio, the sleep
+     * timer's volume fade, the equaliser); and Local music, which only BitChord's
+     * own player can play. Its row on the main page is left out, as is its
+     * group. See [PortFeatures].
+     */
+    val available: Boolean
+        get() = when (this) {
+            DOWNLOADS -> PortFeatures.downloads
+            PLAYBACK -> PortFeatures.audioPipeline
+            LOCAL_MUSIC -> PortFeatures.localMusic
+            else -> true
+        }
 }
 
 /** The settings whose options are a page of their own — see [SettingsChoicePage]. */
@@ -3096,7 +3118,7 @@ enum class SettingsChoiceKind(@param:StringRes val title: Int) {
 @Composable
 private fun SettingsCategoryList(onOpen: (SettingsCategory) -> Unit) {
     SettingsGroup {
-        SettingsCategory.entries.forEachIndexed { index, category ->
+        SettingsCategory.entries.filter { it.available }.forEachIndexed { index, category ->
             if (index > 0) RowDivider()
             SettingsRow(
                 icon = category.icon,

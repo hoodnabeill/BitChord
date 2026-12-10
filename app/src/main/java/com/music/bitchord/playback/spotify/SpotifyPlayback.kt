@@ -21,6 +21,7 @@ import com.music.bitchord.data.spotify.toSong
 import com.music.bitchord.playback.PlaybackController
 import com.music.bitchord.playback.PlaybackPosition
 import com.music.bitchord.playback.PlayerState
+import com.music.bitchord.playback.SleepTimer
 import com.music.bitchord.ui.rememberIsForeground
 import com.spotify.android.appremote.api.SpotifyAppRemote
 import com.spotify.protocol.client.CallResult
@@ -546,7 +547,15 @@ object SpotifyPlayback : PlaybackController {
         // to something else (its autoplay), play the list's next one instead.
         val previous = lastTrackUri
         lastTrackUri = uri
-        if (trackChanged && mode == Mode.MANAGED && pendingUri == null && uri != null &&
+        // "Sleep after this song": Spotify moving on to another track is the
+        // moment the one the timer was set on finished. (A fixed-time timer is
+        // carried out by PlaybackService, which pauses Spotify too.)
+        val sleeping = trackChanged && previous != null && uri != null && SleepTimer.afterTrack.value
+        if (sleeping) {
+            SleepTimer.cancel()
+            pause()
+        }
+        if (!sleeping && trackChanged && mode == Mode.MANAGED && pendingUri == null && uri != null &&
             previous != null && previous == list.getOrNull(listIndex)?.videoId &&
             indexInList(track) < 0 && listIndex + 1 in list.indices
         ) {

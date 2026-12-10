@@ -267,6 +267,7 @@ import com.music.bitchord.playback.rememberMediaController
 import com.music.bitchord.playback.rememberPlaybackController
 import com.music.bitchord.playback.rememberPlayerState
 import com.music.bitchord.playback.spotify.SpotifyPlayback
+import com.music.bitchord.data.spotify.SpotifyIds
 import com.music.bitchord.playback.spotify.SpotifyRemote
 import com.music.bitchord.playback.spotify.rememberSpotifyPlayback
 import com.music.bitchord.playback.setQueueDragActive
@@ -3934,7 +3935,10 @@ private fun BitChordApp(
                                 showField = false,
                                 // The settings page's own two-state selector, so the
                                 // app has one look for "pick one of these".
-                                sourceSwitcher = {
+                                // Library (device files) and Addons only play in
+                                // BitChord's own player: on Spotify the switcher is
+                                // left out and search is Spotify's. See PortFeatures.
+                                sourceSwitcher = if (PortFeatures.localMusic) { {
                                     SegmentedControl(
                                         options = listOf(
                                             stringResource(R.string.search_source_youtube),
@@ -3944,7 +3948,7 @@ private fun BitChordApp(
                                         selectedIndex = searchSource.ordinal,
                                         onSelect = { index -> onSearchSourceChange(SearchSource.entries[index]) },
                                     )
-                                },
+                                } } else null,
                                 searchingLibrary = searchSource == SearchSource.LIBRARY,
                                 libraryResults = libraryResults,
                                 searchingAddons = searchSource == SearchSource.ADDONS,
@@ -4456,7 +4460,7 @@ private fun BitChordApp(
                             // [TopBarDownloadButton], which decides that for
                             // itself rather than being told. Not on the page it
                             // opens, where it would only lead back to itself.
-                            if (route != AppRoute.Downloads) {
+                            if (route != AppRoute.Downloads && PortFeatures.downloads) {
                                 TopBarDownloadButton(onClick = { navigator.push(AppRoute.Downloads) })
                             }
                             // Not on a release page, whose pill already carries
@@ -4674,7 +4678,10 @@ private fun BitChordApp(
             val share: () -> Unit = {
                 val sendIntent = Intent(Intent.ACTION_SEND).apply {
                     type = "text/plain"
-                    putExtra(Intent.EXTRA_TEXT, "https://music.youtube.com/watch?v=${song.videoId}")
+                    putExtra(
+                        Intent.EXTRA_TEXT,
+                        SpotifyIds.webUrl(song.videoId) ?: "https://music.youtube.com/watch?v=${song.videoId}",
+                    )
                 }
                 context.startActivity(Intent.createChooser(sendIntent, song.title))
                 songActions = null
@@ -4717,6 +4724,7 @@ private fun BitChordApp(
             // whether or not the other version has been found yet: the
             // switch looks it up, and says so when there isn't one.
             val onToggleVersion: (() -> Unit)? = if (
+                PortFeatures.musicVideo &&
                 controller?.currentMediaItem?.mediaId == song.videoId
             ) {
                 toggle@{
@@ -4930,7 +4938,7 @@ private fun BitChordApp(
                 // idea of the song from the first second, and a wrong
                 // match sounds like a wrong match whether or not anything
                 // announced itself. See [Song.hasYouTubeOriginal].
-                onRollbackToOriginal = if (fromPlayer &&
+                onRollbackToOriginal = if (fromPlayer && PortFeatures.audioPipeline &&
                     song.hasYouTubeOriginal() &&
                     // Nothing to revert *from*: the listener is hearing a
                     // file they saved, not a stream anything chose.
@@ -4961,7 +4969,7 @@ private fun BitChordApp(
                 // due to look at it again — [QualityUpgrade.refuseUpgrades]
                 // takes a broken track off the automatic path for the rest
                 // of the session, and `askByHand` is what clears that.
-                onUpgradeQuality = if (fromPlayer &&
+                onUpgradeQuality = if (fromPlayer && PortFeatures.audioPipeline &&
                     (
                         song.videoId in pinnedToOriginal ||
                             playingYouTubesOwn(song.videoId, controller)
@@ -4988,7 +4996,8 @@ private fun BitChordApp(
                 // drops it for a local file via `isOffline`, this catches
                 // the rest.
                 onShare = share.takeIf { song.videoId.isNotBlank() },
-                onCopyLog = if (fromPlayer && !fromQueue) {
+                // The log is BitChord's own player's (codec, source, buffer).
+                onCopyLog = if (fromPlayer && !fromQueue && PortFeatures.audioPipeline) {
                     {
                         songActions = null
                         scope.launch {
@@ -5625,7 +5634,7 @@ private fun BitChordApp(
                                 )
                             },
                     )
-                }.takeIf { downloadable },
+                }.takeIf { downloadable && PortFeatures.downloads },
                 // The same link a share off YouTube Music's own overflow
                 // gives — built from the browse id rather than fetched,
                 // since nothing about it depends on the tracks or the
@@ -5636,7 +5645,7 @@ private fun BitChordApp(
                     ?.takeIf { remote && (target.type == BrowseType.ALBUM || target.type == BrowseType.PLAYLIST) }
                     ?.let { id ->
                         {
-                            val url = if (target.type == BrowseType.PLAYLIST) {
+                            val url = SpotifyIds.webUrl(id) ?: if (target.type == BrowseType.PLAYLIST) {
                                 "https://music.youtube.com/playlist?list=${id.removePrefix("VL")}"
                             } else {
                                 "https://music.youtube.com/browse/$id"
