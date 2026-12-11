@@ -186,6 +186,22 @@ Code: `SpotifyMusicSource.readable`, `SpotifyRetry.isNetworkFailure`,
 Code: `download/SpotifyDownloads.kt`, `Downloads.run` / `delete`,
 `Song.toMediaItem`, `LibrespotSession.ensureReady`, `LibrespotPcm`.
 
+## 11. Release build and updates (phase E)
+
+The release APK comes from `spotify-release.yml` (see `docs/RELEASING.md`);
+until a tag is pushed, the release build check at the end of
+`spotify-port.yml` only proves `devRelease` builds.
+
+| # | Do this | Expect | Phone |
+|---|---|---|---|
+| 11.1 | Uninstall the debug build (different key), install `BitChordSpot-v<version>_arm64-v8a.apk` from a draft or published release. | Installs as BitChord Spot; Settings > About shows the Spot version (1.0.0 for the first release). The Client ID field in the setup is empty (no prefill in a release). | yes |
+| 11.2 | Walk sections 1, 4, 9 and 10 again on the release APK. | Same as on the debug build: nothing stripped by R8 (sign-in, playback, the engine's events, downloads). | yes |
+| 11.3 | With 1.0.0 installed, publish a release with a higher version, open the app. | BitChord's update dialog offers it; Download fetches the `BitChordSpot-…_arm64-v8a.apk`, checks it and opens the installer; it updates in place, signed-in state kept. | yes |
+| 11.4 | Debug build, any time. | Never offers an update (`PortFeatures.updates` is off in debug builds). | yes |
+
+Code: `data/AppUpdateChecker.kt`, `PortFeatures.updates`, the `release`
+build type and `dev` flavor in `app/build.gradle.kts`.
+
 ---
 
 ## Unit tests
@@ -195,12 +211,16 @@ Run by CI on every push to `spotify-port` (step "Unit tests (Spotify port)"):
 ```
 ./gradlew :app:testDevDebugUnitTest \
   --tests 'com.music.bitchord.data.spotify.*' \
-  --tests 'com.music.bitchord.auth.SpotifyTokensTest'
+  --tests 'com.music.bitchord.auth.SpotifyTokensTest' \
+  --tests 'com.music.bitchord.auth.SpotifyLoopbackTest' \
+  --tests 'com.music.bitchord.UpdateAssetSelectionTest'
 ```
 
 - `app/src/test/java/com/music/bitchord/auth/SpotifyTokensTest.kt`
 - `app/src/test/java/com/music/bitchord/data/spotify/SpotifyRetryTest.kt`
 - `app/src/test/java/com/music/bitchord/data/spotify/SpotifyMappersTest.kt`
+- `app/src/test/java/com/music/bitchord/UpdateAssetSelectionTest.kt` (which
+  release asset the updater takes; BitChord Spot's `BitChordSpot-` prefix)
 
 Upstream's own unit tests target the YouTube Music behaviour and are not run
 by this workflow.

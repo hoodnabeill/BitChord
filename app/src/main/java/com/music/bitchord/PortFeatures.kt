@@ -79,9 +79,11 @@ object PortFeatures {
     val localMusic: Boolean = false
 
     /**
-     * Upstream BitChord's update check. Its releases are the original app
-     * (another package), so offering one here would install a second app
-     * rather than update this one.
+     * BitChord's update check, pointed at BitChord Spot's own releases on
+     * hoodnabeill/BitChord (see `AppUpdateChecker`), never upstream's, whose
+     * APKs are the original app. Release builds only: a debug build is signed
+     * with another key, so Android would refuse a release APK over it after
+     * the download.
      */
-    val upstreamUpdates: Boolean = false
+    val updates: Boolean = !BuildConfig.DEBUG
 }

@@ -10,7 +10,8 @@ its code are their work.
 
 - Installs as **BitChord Spot** (`com.hood.bitchordspot`, the `dev` flavor),
   so it sits beside the real BitChord instead of replacing or clashing with it.
-  It does not offer upstream's update downloads and does not claim
+  It never offers upstream's update downloads (its release builds check this
+  fork's own releases on `hoodnabeill/BitChord` instead) and does not claim
   BitChord's links (YouTube Music links, Listen Together invites,
   `bitchord://`).
 - Music comes from the user's own Spotify account (Premium): sign-in in the
@@ -61,5 +62,11 @@ its code are their work.
 - Other third-party libraries keep their own licences, as in upstream
   BitChord, and the Rust crates in `native/Cargo.lock` keep theirs.
 
-This project is not affiliated with or endorsed by Spotify or by the
-BitChord authors. Spotify is a trademark of Spotify AB.
+## Disclaimer
+
+BitChord Spot re-implements Spotify's protocol (through librespot), which
+Spotify's Terms of Service forbid. It is not affiliated with, endorsed by or
+connected to Spotify, and it is not made, endorsed or supported by the
+BitChord authors or by Square's. It is not on the Play Store. Use it at your
+own risk; there is no warranty of any kind (see the licence). Spotify is a
+trademark of Spotify AB.

@@ -71,7 +71,10 @@ clone sits next to this repo in `../Square`).
   imports carefully before each push, then check the run:
   `gh run list -R hoodnabeill/BitChord -b spotify-port -L 5`.
 - The build target is `:app:assembleDevDebug` (dev flavor, applicationId
-  `com.hood.bitchordspot`), arm64-v8a only. `:tv`, `:wearos`, `web/`,
+  `com.hood.bitchordspot`), arm64-v8a only. The public release is
+  `devRelease`, built and signed only by `.github/workflows/spotify-release.yml`
+  on a `v*` tag the owner pushes (draft release; `docs/RELEASING.md`). Never
+  push tags or create releases yourself; never commit the release key. `:tv`, `:wearos`, `web/`,
   `backend/` are out of scope.
 - The Rust core is built by the app's `cargoBuild` task (cargo-ndk,
   arm64-v8a, NDK 27.0.12077973) into `app/build/rustJniLibs`; CI installs the

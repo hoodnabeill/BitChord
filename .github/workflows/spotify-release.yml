@@ -1,0 +1,273 @@
+name: BitChord Spot release (signed arm64 APK)
+
+# A tag like v1.0.0 on the spotify-port branch builds BitChord Spot's signed
+# release APK (dev flavor, release build type, com.hood.bitchordspot, arm64-v8a
+# only) and leaves it on a DRAFT GitHub Release of that tag. Writing the notes
+# and publishing the draft stay a person's decision; the in-app updater only
+# sees a release once it is published (GitHub's "latest" skips drafts).
+#
+# Run by hand (workflow_dispatch, on spotify-port) it builds and signs the same
+# way but only keeps the APK as a workflow artifact, so the signing setup can
+# be tried without a release. GitHub only offers "Run workflow" for a workflow
+# file that is also on the repository's default branch.
+#
+# Secrets (see docs/RELEASING.md): RELEASE_KEYSTORE_B64, RELEASE_KEYSTORE_PASSWORD,
+# RELEASE_KEY_ALIAS, RELEASE_KEY_PASSWORD. Optional repository variable
+# RELEASE_CERT_SHA256: the release certificate's SHA-256, checked on every APK
+# so a release can never go out under another key.
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: spotify-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release-apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+
+    env:
+      APPLICATION_ID: com.hood.bitchordspot
+      NDK_VERSION: 27.0.12077973
+      CMAKE_VERSION: 3.22.1
+      BUILD_TOOLS_VERSION: 35.0.0
+      COMPILE_SDK_PLATFORM: android-37.0
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      # A tag can point anywhere; only commits on spotify-port are BitChord Spot.
+      - name: Only from spotify-port
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            status="$(gh api "repos/$GITHUB_REPOSITORY/compare/spotify-port...$GITHUB_SHA" --jq .status)"
+            echo "spotify-port...$GITHUB_SHA: $status"
+            if [ "$status" != identical ] && [ "$status" != behind ]; then
+              echo "::error::$GITHUB_REF_NAME ($GITHUB_SHA) is not a commit on spotify-port"
+              exit 1
+            fi
+          elif [ "$GITHUB_REF" != refs/heads/spotify-port ]; then
+            echo "::error::run this workflow on spotify-port, not $GITHUB_REF"
+            exit 1
+          fi
+
+      - name: Version
+        id: version
+        run: |
+          version="$(sed -n 's/^extra\["bitchordSpotVersionName"\] = "\(.*\)"$/\1/p' build.gradle.kts)"
+          if [ -z "$version" ]; then
+            echo "::error::bitchordSpotVersionName not found in build.gradle.kts"
+            exit 1
+          fi
+          echo "name=$version" >> "$GITHUB_OUTPUT"
+          echo "BitChord Spot $version"
+          # A tag that says one version over a build that says another would
+          # publish an update the app then offers again forever.
+          if [ "$GITHUB_REF_TYPE" = tag ] && [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::tag $GITHUB_REF_NAME does not match bitchordSpotVersionName $version (build.gradle.kts)"
+            exit 1
+          fi
+
+      # Before the long build, so a missing secret fails in seconds. The
+      # keystore goes to the runner's temporary directory, outside the
+      # checkout, and the runner is thrown away when the job ends.
+      - name: Release signing key
+        env:
+          RELEASE_KEYSTORE_B64: ${{ secrets.RELEASE_KEYSTORE_B64 }}
+          RELEASE_KEYSTORE_PASSWORD: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
+          RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+        run: |
+          if [ -z "$RELEASE_KEYSTORE_B64" ] || [ -z "$RELEASE_KEYSTORE_PASSWORD" ] || [ -z "$RELEASE_KEY_ALIAS" ] || [ -z "$RELEASE_KEY_PASSWORD" ]; then
+            echo "::error::the RELEASE_* signing secrets are not set (see docs/RELEASING.md)"
+            exit 1
+          fi
+          echo "$RELEASE_KEYSTORE_B64" | base64 --decode > "$RUNNER_TEMP/bitchordspot-release.jks"
+          {
+            echo "storeFile=$RUNNER_TEMP/bitchordspot-release.jks"
+            echo "storePassword=$RELEASE_KEYSTORE_PASSWORD"
+            echo "keyAlias=$RELEASE_KEY_ALIAS"
+            echo "keyPassword=$RELEASE_KEY_PASSWORD"
+          } > keystore.properties
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+
+      - name: Set up Gradle (with caching)
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Install Android SDK components
+        run: |
+          SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          if [ ! -x "$SDKMANAGER" ]; then
+            SDKMANAGER="$(command -v sdkmanager || true)"
+          fi
+          yes | "$SDKMANAGER" --licenses > /dev/null || true
+          for pkg in \
+            "platforms;${COMPILE_SDK_PLATFORM}" \
+            "build-tools;${BUILD_TOOLS_VERSION}" \
+            "ndk;${NDK_VERSION}" \
+            "cmake;${CMAKE_VERSION}"; do
+            echo "::group::sdkmanager install $pkg"
+            if ! yes | "$SDKMANAGER" --install "$pkg" > /dev/null; then
+              echo "::warning::sdkmanager could not install $pkg; the Android Gradle plugin will try to download it during the build."
+            fi
+            echo "::endgroup::"
+          done
+
+      - name: Rust toolchain (aarch64-linux-android)
+        run: |
+          rustup toolchain install stable --profile minimal --target aarch64-linux-android
+          rustup default stable
+          rustc --version
+
+      - name: Cache cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            ~/.cargo/bin/cargo-ndk
+            native/target
+          key: cargo-${{ runner.os }}-${{ hashFiles('native/Cargo.lock', 'native/Cargo.toml', 'native/vendor/**', 'native/src/**') }}
+          restore-keys: cargo-${{ runner.os }}-
+
+      - name: cargo-ndk
+        run: command -v cargo-ndk > /dev/null || cargo install cargo-ndk --version 4.1.2 --locked
+
+      # No SPOTIFY_CLIENT_ID here: a public build ships with no Client ID at
+      # all (the release build type also blanks the dev flavor's prefill).
+      - name: Write local.properties
+        run: echo "sdk.dir=$ANDROID_HOME" > local.properties
+
+      # requireReleaseSigning stops the build if the key above did not take,
+      # instead of producing an unsigned APK.
+      - name: Build release APK (arm64-v8a)
+        run: |
+          chmod +x gradlew
+          ./gradlew :app:assembleDevRelease \
+            -Pbitchord.bundleWear=false \
+            -Pbitchord.abis=arm64-v8a \
+            -Pbitchord.requireReleaseSigning=true \
+            --stacktrace
+
+      # Every check reads the APK itself: its package, its engine, its key.
+      - name: Check and name the APK
+        id: apk
+        env:
+          VERSION: ${{ steps.version.outputs.name }}
+          EXPECTED_CERT_SHA256: ${{ vars.RELEASE_CERT_SHA256 }}
+        run: |
+          set -o pipefail
+          ls -l app/build/outputs/apk/dev/release/
+          APK="$(ls app/build/outputs/apk/dev/release/*arm64-v8a*.apk | grep -v unsigned | head -n1 || true)"
+          if [ -z "$APK" ]; then
+            echo "::error::no signed arm64-v8a release APK was built"
+            exit 1
+          fi
+          BT="$ANDROID_HOME/build-tools/$BUILD_TOOLS_VERSION"
+          PKG="$("$BT/aapt2" dump packagename "$APK")"
+          if [ "$PKG" != "$APPLICATION_ID" ]; then
+            echo "::error::$APK is $PKG, not $APPLICATION_ID"
+            exit 1
+          fi
+          if ! unzip -l "$APK" | grep -q 'lib/arm64-v8a/libbitchordcore.so'; then
+            echo "::error::libbitchordcore.so is missing from $APK"
+            exit 1
+          fi
+          CERTS="$("$BT/apksigner" verify --print-certs "$APK")"
+          echo "$CERTS"
+          DIGEST="$(echo "$CERTS" | sed -n 's/^Signer.*certificate SHA-256 digest: //p' | head -n1)"
+          if [ -z "$DIGEST" ]; then
+            echo "::error::$APK carries no signature"
+            exit 1
+          fi
+          if [ -n "$EXPECTED_CERT_SHA256" ] && [ "$DIGEST" != "$(echo "$EXPECTED_CERT_SHA256" | tr 'A-F' 'a-f' | tr -d ': ')" ]; then
+            echo "::error::signed with $DIGEST, not the release key in RELEASE_CERT_SHA256"
+            exit 1
+          fi
+          # The name the in-app updater looks for: UPDATE_APK_PREFIX
+          # "BitChordSpot-" plus this phone's ABI (AppUpdateChecker.selectUpdateApk).
+          OUT="BitChordSpot-v${VERSION}_arm64-v8a.apk"
+          cp "$APK" "$OUT"
+          sha256sum "$OUT" > "$OUT.sha256"
+          echo "file=$OUT" >> "$GITHUB_OUTPUT"
+          echo "cert=$DIGEST" >> "$GITHUB_OUTPUT"
+          echo "sha256=$(cut -d' ' -f1 "$OUT.sha256")" >> "$GITHUB_OUTPUT"
+
+      - name: Draft release
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.name }}
+          FILE: ${{ steps.apk.outputs.file }}
+          CERT: ${{ steps.apk.outputs.cert }}
+          SHA256: ${{ steps.apk.outputs.sha256 }}
+        run: |
+          if gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" "$FILE" "$FILE.sha256" --clobber
+          else
+            cat > notes.md <<EOF
+          BitChord Spot $VERSION: an unofficial Spotify Premium client with BitChord's screens.
+
+          - Android 8.0 or later, 64-bit phones (arm64-v8a). Spotify Premium is required.
+          - First launch: make your own free Spotify developer app and paste its Client ID; the app walks you through it (see the README).
+          - APK SHA-256: \`$SHA256\`
+          - Signing certificate SHA-256: \`$CERT\`
+
+          BitChord Spot re-implements Spotify's protocol, which Spotify's Terms of Service forbid. It is not affiliated with, endorsed by or connected to Spotify, BitChord's authors or Square's. It is not on the Play Store. Use it at your own risk; there is no warranty of any kind (GPL-3.0).
+          EOF
+            gh release create "$GITHUB_REF_NAME" "$FILE" "$FILE.sha256" \
+              --draft --verify-tag \
+              --title "BitChord Spot $VERSION" \
+              --notes-file notes.md
+          fi
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: bitchord-spot-release-${{ steps.version.outputs.name }}
+          path: |
+            ${{ steps.apk.outputs.file }}
+            ${{ steps.apk.outputs.file }}.sha256
+          retention-days: 14
+          if-no-files-found: error
+
+      - name: Job summary
+        if: always()
+        env:
+          VERSION: ${{ steps.version.outputs.name }}
+          FILE: ${{ steps.apk.outputs.file }}
+          CERT: ${{ steps.apk.outputs.cert }}
+          SHA256: ${{ steps.apk.outputs.sha256 }}
+        run: |
+          {
+            echo "## BitChord Spot release ${VERSION:-?}"
+            echo
+            echo "| | |"
+            echo "|---|---|"
+            echo "| Trigger | \`$GITHUB_REF_NAME\` ($GITHUB_REF_TYPE) |"
+            echo "| APK | \`${FILE:-none (build failed)}\` |"
+            echo "| APK SHA-256 | \`${SHA256:-n/a}\` |"
+            echo "| Signing certificate SHA-256 | \`${CERT:-n/a}\` |"
+            if [ "$GITHUB_REF_TYPE" = tag ]; then
+              echo "| Release | draft for \`$GITHUB_REF_NAME\`: write the notes, then publish it |"
+            else
+              echo "| Release | none (manual run): the APK is this run's artifact |"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+          rm -f keystore.properties "$RUNNER_TEMP/bitchordspot-release.jks"

@@ -1,3 +1,112 @@
+# BitChord Spot
+
+**An unofficial Android client for Spotify Premium, with BitChord's screens.**
+
+BitChord Spot is a fork of [BitChord](https://github.com/kushagrasinghx/BitChord)
+that keeps BitChord's whole interface (home, search, library, the now-playing
+screen, lyrics, the equaliser, crossfade and Automix) and puts your Spotify
+account underneath it. It plays the music itself, the way the open-source app
+[Square](https://github.com/Lelonio/Square) does: a native engine built on
+[librespot](https://github.com/librespot-org/librespot) decodes Spotify tracks
+straight into BitChord's own player. The official Spotify app is not needed.
+
+[**Download**](#spot-download) · [**First launch**](#spot-first-launch) · [**Disclaimer**](#spot-disclaimer) · [**Credits**](#spot-credits) · [**Building**](#spot-building)
+
+> [!CAUTION]
+> BitChord Spot re-implements Spotify's protocol, which Spotify's Terms of
+> Service forbid. It is not affiliated with, endorsed by or connected to
+> Spotify, and it is not made or supported by BitChord's authors. It is not on
+> the Play Store and never will be. You use it at your own risk; see the
+> [disclaimer](#spot-disclaimer).
+
+## <a id="spot-download"></a>Download
+
+- Android 8.0 or later, **64-bit phones only** (arm64-v8a).
+- **Spotify Premium is required.** Free accounts cannot stream through
+  librespot.
+- APKs are attached to this fork's
+  [GitHub Releases](https://github.com/hoodnabeill/BitChord/releases) as
+  `BitChordSpot-v<version>_arm64-v8a.apk`. Once installed, the app checks
+  those releases itself and offers each new version.
+- It installs as **BitChord Spot** (`com.hood.bitchordspot`), next to
+  BitChord if you have it, without replacing it.
+
+## <a id="spot-first-launch"></a>First launch: your own Client ID
+
+Spotify lets each developer app have only five users, so BitChord Spot ships
+with no Client ID of its own. Everyone makes a free Spotify developer app
+once, and the app walks you through it on the Spotify page that opens after
+the welcome (later: Settings > Account & integrations > Spotify):
+
+1. Open [developer.spotify.com/dashboard](https://developer.spotify.com/dashboard)
+   and log in with the Spotify account you listen with.
+2. Press **Create app**. Name and description: anything, for instance
+   BitChord Spot. Website: leave it empty.
+3. **Redirect URI**: `http://127.0.0.1:5588/login`, then press **Add** and
+   check that it shows in the list under the field.
+4. Under "Which API/SDKs are you planning to use?" tick **Web API**, accept
+   the terms and press **Save**.
+5. On the app's page press **Settings**, copy the **Client ID** under "Basic
+   Information", paste it into BitChord Spot and press **Connect**. The
+   browser opens to confirm.
+6. **Sign in to play**: a second, one-tap sign-in lets the engine stream.
+
+The Client secret is never needed: don't copy it or enter it anywhere. The
+sign-in uses PKCE in your browser; your password never passes through the app.
+
+What works: home, search, your library and playlists, likes, the queue,
+lyrics, BitChord's equaliser, crossfade and Automix, and downloads for
+offline listening (kept encrypted in the app's own storage, the way Square
+keeps them). What doesn't: anything that needed YouTube Music or a YouTube
+stream (music videos, Listen Together, YouTube-only options) and local files;
+their entry points are hidden.
+
+## <a id="spot-disclaimer"></a>Disclaimer
+
+BitChord Spot is not affiliated with, endorsed by or connected to Spotify,
+and it is not made, endorsed or supported by BitChord's authors (Kushagra
+Singh and the BitChord contributors) or by Square's. Spotify is used on terms
+it does not offer: BitChord Spot re-implements Spotify's protocol through
+librespot, which Spotify's Terms of Service forbid, and Spotify may restrict
+or close accounts that use such clients. It cannot be published on the Play
+Store, and you use it at your own risk. There is no warranty of any kind; see
+the [licence](LICENSE). Please report problems with this fork
+[here](https://github.com/hoodnabeill/BitChord/issues), never to BitChord or
+Square. Spotify is a trademark of Spotify AB.
+
+## <a id="spot-credits"></a>Credits and licence
+
+- **[BitChord](https://github.com/kushagrasinghx/BitChord)** by Kushagra
+  Singh and the BitChord contributors ([MAINTAINERS.md](MAINTAINERS.md)),
+  GPL-3.0. Its screens, navigation, theme, player and almost all of the code
+  are their work; this fork only swaps what feeds them.
+- **[Square](https://github.com/Lelonio/Square)** by Lelonio and
+  contributors, GPL-3.0. The native playback core in `native/`, its Kotlin
+  bindings, the browser sign-in, the downloads and the Client ID setup's steps
+  are ported from Square. Its licence is kept in `native/LICENSE-Square`.
+- **[librespot](https://github.com/librespot-org/librespot)** by Paul Lietar
+  and the librespot contributors, MIT. The Spotify engine, vendored with
+  Square's patches in `native/vendor/` (licence in
+  `native/vendor/LICENSE-librespot`).
+
+BitChord Spot is free software under the **GNU General Public License v3.0**
+([LICENSE](LICENSE)), like BitChord and Square. Its complete source is this
+repository's `spotify-port` branch. [NOTICE.md](NOTICE.md) lists what was
+taken from where and what this fork changed.
+
+## <a id="spot-building"></a>Building
+
+There is nothing to build locally: GitHub Actions builds the app.
+`.github/workflows/spotify-port.yml` makes a debug APK on every push to
+`spotify-port`, and `.github/workflows/spotify-release.yml` makes the signed
+release APK when a `v*` tag is pushed and leaves it on a draft GitHub Release.
+`docs/RELEASING.md` covers the signing key and the release steps.
+
+---
+
+<details>
+<summary><b>BitChord's original README</b> (the app this fork is built on; its downloads, links and support are for BitChord, not for BitChord Spot)</summary>
+
 <div align="center">
 
 <br/>
@@ -154,3 +263,5 @@ BitChord is an independent, community-driven third-party audio player and client
 This project is licensed under the **GNU General Public License v3.0 (GPLv3)**. See the [LICENSE](LICENSE) file for details.
 
 </div>
+
+</details>

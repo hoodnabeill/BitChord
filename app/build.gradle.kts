@@ -185,6 +185,13 @@ android {
             dimension = "env"
             applicationId = "com.hood.bitchordspot"
             resValue("string", "app_name", "BitChord Spot")
+            // BitChord Spot's own numbering; see the root build.gradle.kts.
+            versionCode = rootProject.extra["bitchordSpotVersionCode"] as Int
+            versionName = rootProject.extra["bitchordSpotVersionName"] as String
+            // Its release assets on hoodnabeill/BitChord are
+            // BitChordSpot-v<version>_arm64-v8a.apk (spotify-release.yml),
+            // which upstream's "BitChord-" prefix would not match.
+            buildConfigField("String", "UPDATE_APK_PREFIX", "\"BitChordSpot-\"")
             buildConfigField(
                 "String",
                 "SPOTIFY_CLIENT_ID_PREFILL",
@@ -246,6 +253,20 @@ android {
             // Null without a keystore to sign with: the build then produces
             // app-release-unsigned.apk instead of failing outright.
             signingConfig = signingConfigs.findByName("release")
+            // BitChord Spot's release workflow writes keystore.properties from
+            // its RELEASE_* secrets and passes this, so a missing or broken key
+            // stops the build instead of publishing an unsigned APK.
+            if (project.findProperty("bitchord.requireReleaseSigning") == "true" &&
+                signingConfigs.findByName("release") == null
+            ) {
+                throw GradleException(
+                    "bitchord.requireReleaseSigning is set but there is no release key: " +
+                        "keystore.properties is missing or its storeFile does not exist.",
+                )
+            }
+            // A public release never carries a Client ID, not even as the dev
+            // flavor's setup prefill: a build type's field overrides a flavor's.
+            buildConfigField("String", "SPOTIFY_CLIENT_ID_PREFILL", "\"\"")
         }
         /*
          * The release build, installable next to the dev and prod apps: same R8,

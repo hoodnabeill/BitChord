@@ -65,6 +65,18 @@ extra["bitchordVersionName"] = "1.10.1"
  */
 extra["bitchordBetaSuffix"] = ""
 
+/*
+ * BitChord Spot's own version (the app's `dev` flavor, com.hood.bitchordspot),
+ * separate from upstream BitChord's above: its releases live on
+ * hoodnabeill/BitChord and are numbered from 1.0.0. The release workflow
+ * (.github/workflows/spotify-release.yml) refuses a tag that is not
+ * "v" + this name, and the in-app updater compares the newest release's tag
+ * with it, so bump both lines before tagging. The code started above
+ * upstream's 43 so a release installs over an older Spot build.
+ */
+extra["bitchordSpotVersionCode"] = 100
+extra["bitchordSpotVersionName"] = "1.0.0"
+
 plugins {
     id("com.android.application") version "8.10.1" apply false
     id("com.android.library") version "8.10.1" apply false

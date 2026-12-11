@@ -53,8 +53,13 @@ object AppUpdateChecker {
 
     private const val CACHE_SUBDIR = "updates"
 
+    /**
+     * BitChord Spot's releases (spotify-release.yml), not upstream BitChord's:
+     * those are the original app under another package. "latest" skips drafts
+     * and pre-releases, so a release is offered once its draft is published.
+     */
     private const val LATEST_RELEASE_URL =
-        "https://api.github.com/repos/kushagrasinghx/BitChord/releases/latest"
+        "https://api.github.com/repos/hoodnabeill/BitChord/releases/latest"
 
     private val json = Json { ignoreUnknownKeys = true }
 
@@ -78,8 +83,8 @@ object AppUpdateChecker {
 
     suspend fun check() = withContext(Dispatchers.IO) {
         runCatching {
-            // Upstream's releases are the original app, not this Spotify build.
-            if (!com.music.bitchord.PortFeatures.upstreamUpdates) return@runCatching
+            // Release builds of BitChord Spot only; see PortFeatures.updates.
+            if (!com.music.bitchord.PortFeatures.updates) return@runCatching
             val request = Request.Builder().url(LATEST_RELEASE_URL).build()
             val body = Http.client.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) null else response.body?.string()

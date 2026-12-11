@@ -532,7 +532,8 @@ crossfade players and adds downloads.
   cache, codec stats, revert/upgrade quality, copy log), `downloadSync`
   (playlist sync and liked-song downloads, which read YouTube Music),
   `musicFolderExport` (Spotify downloads stay encrypted in app storage),
-  `youtubeSettings`, `listenTogether`, `localMusic`, `upstreamUpdates`. Each
+  `youtubeSettings`, `listenTogether`, `localMusic`. `updates` (phase E) is
+  on in release builds only and checks BitChord Spot's own releases. Each
   hides its feature at the entry point (settings row or category, menu row,
   library link, top-bar button, player surface, the search source switcher);
   the code behind stays and comes back if the flag is turned on.
@@ -710,3 +711,45 @@ redrawn. What makes each one work on Spotify audio:
   cache and codec stats, background download sync and liked-song downloads
   (they read YouTube Music), exporting to the Music folder, Listen Together,
   YouTube-only options, local music.
+
+## 15. Public release (phase E)
+
+BitChord Spot is published as an APK on this fork's GitHub Releases, never on
+the Play Store. Step-by-step for the owner (release key, secrets, tagging):
+`docs/RELEASING.md`.
+
+- **README.md**: a BitChord Spot section on top (what it is, Premium only,
+  the Client ID setup, a disclaimer as plain as Square's, credits to
+  BitChord, Square and librespot, GPL-3.0); upstream's README follows,
+  folded, unchanged. `NOTICE.md` carries the same disclaimer.
+- **Version**: `bitchordSpotVersionCode` / `bitchordSpotVersionName` in the
+  root `build.gradle.kts`, set on the `dev` flavor (1.0.0, code 100, above
+  upstream's 43 so it installs over older Spot builds). Upstream's
+  `bitchordVersion*` stay for the `prod` flavor and the watch app.
+- **Release variant**: `devRelease`. The `release` build type signs with
+  `keystore.properties` (written by CI from the `RELEASE_*` secrets);
+  `-Pbitchord.requireReleaseSigning=true` makes a missing key fail the build
+  instead of producing an unsigned APK. The build type blanks
+  `SPOTIFY_CLIENT_ID_PREFILL` (a build type's field overrides a flavor's), so
+  a public APK never carries a Client ID. R8 keeps the JNI surface through
+  `proguard-rules.pro` (phase A).
+- **`.github/workflows/spotify-release.yml`**: on a `v*` tag (and by hand),
+  only for commits on `spotify-port` and only when the tag equals
+  `v` + `bitchordSpotVersionName`. Builds `:app:assembleDevRelease` for
+  arm64-v8a, checks the APK's package, `libbitchordcore.so` and signature
+  (and, if the `RELEASE_CERT_SHA256` variable is set, that the certificate
+  is the release one), renames it `BitChordSpot-v<version>_arm64-v8a.apk`
+  plus a `.sha256`, and puts both on a **draft** release with the disclaimer
+  in its notes. A manual run keeps the APK as an artifact only.
+- **`spotify-port.yml`** builds `devRelease` unsigned after the unit tests
+  ("Release build check", `continue-on-error`), so R8, resource shrinking
+  and lint's release checks are tried on every push; the job summary shows
+  its outcome.
+- **Updates**: `AppUpdateChecker` reads
+  `api.github.com/repos/hoodnabeill/BitChord/releases/latest` instead of
+  upstream's, and the `dev` flavor's `UPDATE_APK_PREFIX` is
+  `BitChordSpot-`, so it picks `BitChordSpot-…_arm64-v8a.apk` and never an
+  upstream `BitChord-…` APK. `PortFeatures.updates` is `!BuildConfig.DEBUG`:
+  debug builds are signed with another key and could not install a release
+  over themselves. The dialog and its download/verify/install flow are
+  BitChord's, unchanged.

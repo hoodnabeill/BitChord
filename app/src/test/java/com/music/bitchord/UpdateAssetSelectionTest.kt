@@ -43,6 +43,25 @@ class UpdateAssetSelectionTest {
     }
 
     @Test
+    fun `BitChord Spot takes its own arm64 asset and never upstream's`() {
+        val spotRelease = Json.parseToJsonElement(
+            """
+            {"assets":[
+              {"name":"BitChord-v1.10.1_arm64-v8a.apk","browser_download_url":"https://x/upstream","state":"uploaded","size":70},
+              {"name":"BitChordSpot-v1.0.1_arm64-v8a.apk","browser_download_url":"https://x/spot","state":"uploaded","digest":"sha256:${"e".repeat(64)}","size":80}
+            ]}
+            """.trimIndent(),
+        ).jsonObject
+        val asset = AppUpdateChecker.selectUpdateApk(spotRelease, listOf("arm64-v8a", "armeabi-v7a"), "BitChordSpot-")
+        assertEquals("BitChordSpot-v1.0.1_arm64-v8a.apk", asset?.name)
+        assertEquals("e".repeat(64), asset?.sha256)
+        // Upstream's prefix stops at the hyphen, so it never takes a Spot APK.
+        assertEquals("BitChord-v1.10.1_arm64-v8a.apk", AppUpdateChecker.selectUpdateApk(spotRelease, listOf("arm64-v8a"), "BitChord-")?.name)
+        // A 32-bit phone gets nothing rather than the wrong file; the dialog opens the release page.
+        assertNull(AppUpdateChecker.selectUpdateApk(spotRelease, listOf("armeabi-v7a"), "BitChordSpot-"))
+    }
+
+    @Test
     fun `a different or unreadable package is refused, never thrown`() {
         assertEquals(true, AppUpdateChecker.isExpectedPackage("com.music.bitchord", "com.music.bitchord"))
         // A dev build offered the release APK.

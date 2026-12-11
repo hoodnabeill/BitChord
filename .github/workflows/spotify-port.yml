@@ -147,7 +147,8 @@ jobs:
           ./gradlew :app:testDevDebugUnitTest -Pbitchord.bundleWear=false --stacktrace \
             --tests 'com.music.bitchord.data.spotify.*' \
             --tests 'com.music.bitchord.auth.SpotifyTokensTest' \
-            --tests 'com.music.bitchord.auth.SpotifyLoopbackTest'
+            --tests 'com.music.bitchord.auth.SpotifyLoopbackTest' \
+            --tests 'com.music.bitchord.UpdateAssetSelectionTest'
 
       - name: Upload unit test report
         if: failure() && steps.unit_tests.outcome == 'failure'
@@ -157,10 +158,24 @@ jobs:
           path: app/build/reports/tests/testDevDebugUnitTest
           if-no-files-found: ignore
 
+      # The public release (spotify-release.yml) builds devRelease: R8,
+      # resource shrinking and lint's release checks, none of which the debug
+      # build runs. Built here unsigned, so a problem shows up before a tag
+      # does. Reported, but it does not fail this workflow.
+      - name: Release build check (devRelease, unsigned)
+        id: release_check
+        if: success() || steps.unit_tests.outcome == 'failure'
+        continue-on-error: true
+        run: |
+          ./gradlew :app:assembleDevRelease -Pbitchord.bundleWear=false -Pbitchord.abis=arm64-v8a --stacktrace
+          ls -l app/build/outputs/apk/dev/release/
+          unzip -l app/build/outputs/apk/dev/release/*.apk | grep -q 'lib/arm64-v8a/libbitchordcore.so'
+
       - name: Job summary
         if: always()
         env:
           KEYSTORE_PRESENT: ${{ steps.keystore.outputs.present }}
+          RELEASE_CHECK: ${{ steps.release_check.outcome }}
         run: |
           APK_DIR=app/build/outputs/apk/dev/debug
           SHA1="$(keytool -list -v -keystore "$HOME/.android/debug.keystore" -storepass android -alias androiddebugkey 2>/dev/null | grep -m1 'SHA1:' | sed 's/.*SHA1: *//')"
@@ -182,6 +197,7 @@ jobs:
             echo "| applicationId | \`${PKG:-$APPLICATION_ID}\` |"
             echo "| Signing SHA-1 | \`${SHA1:-unavailable}\` |"
             echo "| Fixed debug keystore (DEBUG_KEYSTORE_B64) | ${KEYSTORE_PRESENT:-unknown} |"
+            echo "| Release build check (devRelease, unsigned) | ${RELEASE_CHECK:-skipped} |"
             echo
             echo "### APKs"
             if ls "$APK_DIR"/*.apk > /dev/null 2>&1; then
