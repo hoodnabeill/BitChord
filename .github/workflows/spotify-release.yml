@@ -9,7 +9,10 @@ name: BitChord Spot release (signed arm64 APK)
 # Run by hand (workflow_dispatch, on spotify-port) it builds and signs the same
 # way but only keeps the APK as a workflow artifact, so the signing setup can
 # be tried without a release. GitHub only offers "Run workflow" for a workflow
-# file that is also on the repository's default branch.
+# file that is also on the repository's default branch, which this fork's
+# main is not; so a push to the branch spotify-release-build does the same:
+#   git push origin spotify-port:spotify-release-build
+# It builds and signs, keeps the APK as an artifact and makes no release.
 #
 # Secrets (see docs/RELEASING.md): RELEASE_KEYSTORE_B64, RELEASE_KEYSTORE_PASSWORD,
 # RELEASE_KEY_ALIAS, RELEASE_KEY_PASSWORD. Optional repository variable
@@ -19,6 +22,7 @@ name: BitChord Spot release (signed arm64 APK)
 on:
   push:
     tags: ['v*']
+    branches: [spotify-release-build]
   workflow_dispatch:
 
 permissions:
@@ -49,7 +53,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if [ "$GITHUB_REF_TYPE" = tag ]; then
+          if [ "$GITHUB_REF_TYPE" = tag ] || [ "$GITHUB_REF" = refs/heads/spotify-release-build ]; then
             status="$(gh api "repos/$GITHUB_REPOSITORY/compare/spotify-port...$GITHUB_SHA" --jq .status)"
             echo "spotify-port...$GITHUB_SHA: $status"
             if [ "$status" != identical ] && [ "$status" != behind ]; then
