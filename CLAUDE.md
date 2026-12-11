@@ -37,11 +37,25 @@ clone sits next to this repo in `../Square`).
   Spotify's encrypted file plus a sidecar under `filesDir/spotify-downloads`
   (never decrypted to disk); the engine plays them itself, offline too, so a
   Spotify track's playback uri is always the engine's (`Song.toMediaItem`).
+- **Soloist (phase S, 2026-12-11; reverses the earlier "Soloist out of
+  scope" note).** Some accounts are refused every audio key by librespot
+  (librespot#1649), so, as Square does, BitChord Spot can play through
+  Spotify Soloist, Spotify's own headless Linux arm64 player, run inside the
+  app (`playback/soloist/`, `docs/SOLOIST.md`). Soloist is **never bundled**:
+  it is downloaded on the phone from Spotify's CDN and re-downloaded when
+  Spotify publishes a new build; each user pastes their own Soloist key,
+  kept only in app data. Its runtime (patched Debian glibc, Square's
+  launcher, libpulse and seccomp helpers) ships prebuilt as
+  `app/src/soloist/jniLibs/arm64-v8a/libsq*.so`, sources in `soloist/`.
+  Soloist's PCM goes through `SoloistAudio` into the same `LibrespotPcm`
+  reads, so BitChord's queue, notification, EQ and crossfade apply; librespot
+  stays the fallback and plays downloads. `SoloistEngine.isSetUp(context)`
+  says whether Soloist is the player.
 - Square re-implements Spotify's protocol against Spotify's Terms of Service;
   BitChord Spot carries the same disclaimer.
 - Not ported from Square: its Liquid Glass UI or any screen's look, YouTube
-  Music changes, Soloist, the Web Playback SDK fallback, decrypting downloads
-  to plain files, Spotify's DJ.
+  Music changes, the Web Playback SDK fallback, decrypting downloads to plain
+  files, Spotify's DJ, Soloist's own queue / smart shuffle / Jams.
 - Credits for Square and librespot live in `NOTICE.md`; keep their licence
   files (`native/LICENSE-Square`, `native/vendor/LICENSE-librespot`).
 
@@ -76,6 +90,8 @@ clone sits next to this repo in `../Square`).
 - The Rust core is built by the app's `cargoBuild` task (cargo-ndk,
   arm64-v8a, NDK 27.0.12077973) into `app/build/rustJniLibs`; CI installs the
   Rust toolchain and cargo-ndk and checks the APK carries
-  `lib/arm64-v8a/libbitchordcore.so`. JNI names are
+  `lib/arm64-v8a/libbitchordcore.so` and every `libsq*.so` of Soloist's
+  runtime. Never rebuild or edit those prebuilt `libsq*.so` (Square's, byte
+  for byte; see `soloist/README.md`). JNI names are
   `Java_com_music_bitchord_playback_librespot_NativeBridge_*`: renaming or
   moving `NativeBridge` means renaming them in `native/src/ffi.rs` too.

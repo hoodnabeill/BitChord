@@ -54,7 +54,8 @@ import org.jetbrains.compose.resources.painterResource
  * BitChord's own pieces (the settings cards, the Wear OS install page's
  * numbered steps, field and button): register a developer app with the
  * loopback Redirect URI, paste its Client ID and confirm in the browser, then
- * sign in once more for playback.
+ * sign in once more for playback. Then, optional and also reachable once
+ * signed in, Soloist's three steps (key, download, sign-in; SoloistSetup.kt).
  */
 @Composable
 fun SpotifyAccountScreen(
@@ -121,6 +122,8 @@ fun SpotifyAccountScreen(
                     }
                 }
             }
+            // Spotify's own player, Soloist (phase S): optional, any time.
+            item { SoloistSetupSection(numbered = false) }
         } else {
             item {
                 Text(
@@ -250,6 +253,8 @@ fun SpotifyAccountScreen(
                     }
                 }
             }
+            // Step 3, optional: Spotify's own player, Soloist (phase S).
+            item { SoloistSetupSection(numbered = true) }
         }
         if (working) {
             item {

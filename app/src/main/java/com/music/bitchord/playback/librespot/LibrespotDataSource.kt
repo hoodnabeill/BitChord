@@ -17,8 +17,12 @@ import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSourceException
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.TransferListener
+import android.util.Log
 import com.music.bitchord.R
+import com.music.bitchord.download.SpotifyDownloads
 import com.music.bitchord.playback.mediaIdIn
+import com.music.bitchord.playback.soloist.SoloistAudio
+import com.music.bitchord.playback.soloist.SoloistEngine
 import java.io.IOException
 import kotlin.math.min
 
@@ -36,6 +40,12 @@ import kotlin.math.min
  *
  * Nothing here is written to disk: the playback chain routes these URIs around
  * BitChord's audio cache (see [Factory]).
+ *
+ * Phase S: when Spotify's Soloist is set up ([SoloistEngine.isSetUp]) a
+ * streamed track is decoded by Soloist instead, into the same [LibrespotPcm]
+ * read, so everything above this class works the same. librespot stays the
+ * fallback (Soloist not set up, not reachable, or refusing the track) and
+ * plays downloads, episodes, and anything while offline.
  */
 @UnstableApi
 class LibrespotDataSource(context: Context) : BaseDataSource(/* isNetwork = */ true) {
@@ -53,12 +63,19 @@ class LibrespotDataSource(context: Context) : BaseDataSource(/* isNetwork = */ t
     private var header = ByteArray(0)
     private var recoveries = 0
 
+    /** Whether [readId] is decoded by Soloist rather than librespot. */
+    private var readOnSoloist = false
+
+    /** Soloist failed this track once: librespot plays it for the rest of this open. */
+    private var soloistGaveUp = false
+
     override fun open(dataSpec: DataSpec): Long {
         val track = spotifyUriOf(dataSpec.uri)
             ?: throw IOException("not a Spotify track: ${dataSpec.uri}")
         uri = dataSpec.uri
         trackUri = track
         recoveries = 0
+        soloistGaveUp = false
         transferInitializing(dataSpec)
 
         position = dataSpec.position
@@ -131,10 +148,34 @@ class LibrespotDataSource(context: Context) : BaseDataSource(/* isNetwork = */ t
         val previous = readId
         if (previous != 0L) {
             readId = 0L
+            if (readOnSoloist) SoloistAudio.release(previous)
             LibrespotPcm.end(previous)
+        }
+        readOnSoloist = false
+        soloistDurationMs()?.let { durationMs ->
+            try {
+                return startOnSoloist(dataByte, durationMs)
+            } catch (superseded: LibrespotPcm.Superseded) {
+                finishRead()
+                throw superseded
+            } catch (failed: IOException) {
+                // librespot from here on for this open, as Square falls back.
+                Log.w(TAG, "Soloist did not play $trackUri, librespot will: ${failed.message}")
+                soloistGaveUp = true
+                val id = readId
+                readId = 0L
+                readOnSoloist = false
+                if (id != 0L) {
+                    SoloistAudio.release(id)
+                    LibrespotPcm.end(id)
+                }
+                SoloistEngine.pause()
+            }
         }
         val id = LibrespotPcm.begin(trackUri, dataByte)
         readId = id
+        // Soloist may still be playing the other player's song: this read is librespot's.
+        SoloistEngine.pause()
         try {
             NativeBridge.loadQueue(
                 uris = listOf(trackUri),
@@ -167,6 +208,56 @@ class LibrespotDataSource(context: Context) : BaseDataSource(/* isNetwork = */ t
         }
     }
 
+    /**
+     * The track's length when Soloist is to play it, null when librespot is:
+     * Soloist set up and reachable, a streamed track (not an episode, not a
+     * download, not offline), and its length known. Blocking.
+     */
+    private fun soloistDurationMs(): Long? {
+        if (soloistGaveUp || !trackUri.startsWith("spotify:track:")) return null
+        if (!SoloistEngine.isSetUp(app) || LibrespotSession.offline) return null
+        if (SpotifyDownloads.isDownloaded(app, trackUri)) return null
+        if (!SoloistEngine.awaitReady(app, SOLOIST_READY_TIMEOUT_MS)) {
+            Log.w(TAG, "Soloist not ready: librespot plays $trackUri")
+            return null
+        }
+        return SoloistEngine.durationOf(trackUri)
+    }
+
+    /**
+     * [start] on Soloist: a read Soloist's audio goes to, then the play or seek
+     * whose answer begins it (see [SoloistAudio]). A seek that brings no
+     * answer is sent again as a play.
+     */
+    private fun startOnSoloist(dataByte: Long, durationMs: Long): Long {
+        val id = LibrespotPcm.begin(trackUri, dataByte, soloist = true)
+        readId = id
+        readOnSoloist = true
+        // librespot may still be decoding the other player's song: this read is Soloist's.
+        runCatching { NativeBridge.pause() }
+        val positionMs = LibrespotPcm.byteToMs(dataByte)
+        val wanted = { readId == id && LibrespotPcm.isSoloistOwner(id) }
+        var fresh = false
+        while (true) {
+            SoloistAudio.expect(id, trackUri, positionMs, durationMs)
+            val sent = SoloistEngine.load(trackUri, positionMs, fresh, wanted)
+            if (sent == SoloistEngine.Sent.NOT_SENT) {
+                if (!wanted()) throw LibrespotPcm.Superseded()
+                throw IOException("Soloist did not take $trackUri")
+            }
+            try {
+                return LibrespotPcm.awaitStart(
+                    id,
+                    if (sent == SoloistEngine.Sent.SEEK) SOLOIST_SEEK_TIMEOUT_MS else SOLOIST_START_TIMEOUT_MS,
+                )
+            } catch (stalled: LibrespotPcm.Stalled) {
+                if (sent != SoloistEngine.Sent.SEEK) throw IOException("Soloist didn't start $trackUri", stalled)
+                Log.w(TAG, "Soloist's seek brought no answer: playing $trackUri again")
+                fresh = true
+            }
+        }
+    }
+
     override fun getUri(): Uri? = uri
 
     override fun getResponseHeaders(): Map<String, List<String>> = WAV_HEADERS
@@ -184,8 +275,12 @@ class LibrespotDataSource(context: Context) : BaseDataSource(/* isNetwork = */ t
     private fun finishRead() {
         val id = readId
         readId = 0L
-        if (id != 0L && LibrespotPcm.end(id)) {
-            runCatching { NativeBridge.pause() }
+        if (id == 0L) return
+        val soloist = readOnSoloist
+        readOnSoloist = false
+        if (soloist) SoloistAudio.release(id)
+        if (LibrespotPcm.end(id)) {
+            if (soloist) SoloistEngine.pause() else runCatching { NativeBridge.pause() }
         }
     }
 
@@ -223,8 +318,18 @@ class LibrespotDataSource(context: Context) : BaseDataSource(/* isNetwork = */ t
     }
 
     companion object {
+        private const val TAG = "LibrespotDataSource"
         private const val HEADER_BYTES = 44L
         private const val START_TIMEOUT_MS = 30_000L
+
+        /** How long a track waits for Soloist to come up before librespot plays it. */
+        private const val SOLOIST_READY_TIMEOUT_MS = 12_000L
+
+        /** How long a Connect play may take to be answered with music. */
+        private const val SOLOIST_START_TIMEOUT_MS = 20_000L
+
+        /** How long a seek on Soloist's WebSocket may take to be answered with music. */
+        private const val SOLOIST_SEEK_TIMEOUT_MS = 4_000L
         private const val MAX_RECOVERIES = 3
 
         /** Puts WAV first among the extractors tried. */

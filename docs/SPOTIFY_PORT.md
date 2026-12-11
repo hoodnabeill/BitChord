@@ -10,9 +10,14 @@ Spotify library underneath.
 > instead of the Spotify app. This reverses the earlier "never librespot, never
 > raw audio" rule. Playback moved onto librespot in phase C (section 9); the
 > App Remote SDK and the need for the Spotify app are gone. Section 12
-> describes the librespot core. Square's Liquid Glass UI, YouTube Music changes, Soloist,
+> describes the librespot core. Square's Liquid Glass UI, YouTube Music changes,
 > the Web Playback SDK fallback, Spotify's DJ and decrypting downloads to plain
 > files are not ported.
+>
+> **Phase S (2026-12-11)** reverses the earlier "Soloist out of scope" note:
+> accounts librespot is refused every audio key on (librespot#1649) play
+> through Spotify Soloist, Spotify's own player, run inside the app as Square
+> does, into BitChord's same player path. See section 15 and `docs/SOLOIST.md`.
 
 - **Login:** in the browser, authorization code with PKCE over the loopback
   redirect `http://127.0.0.1:5588/login`. Each user pastes their own Client ID
@@ -710,3 +715,121 @@ redrawn. What makes each one work on Spotify audio:
   cache and codec stats, background download sync and liked-song downloads
   (they read YouTube Music), exporting to the Music folder, Listen Together,
   YouTube-only options, local music.
+
+---
+
+## 15. Soloist, Spotify's own player (phase S)
+
+Why: on some accounts Spotify refuses librespot every audio key
+(librespot#1649), so phase C shows "Spotify refused to play this song on this
+account". Square plays on the same accounts through **Spotify Soloist**,
+Spotify's headless Linux arm64 player, run inside the app. Ported from Square
+(GPL-3.0); user-facing notes in `docs/SOLOIST.md`.
+
+| Path | What it is |
+|---|---|
+| `soloist/` | Square's runtime sources and README, unchanged: `launch/launch.c` (runs Soloist from a memfd, as the data dir cannot be executed), `pulse/pulse.c` (a libpulse that writes Soloist's PCM to a FIFO in packets), `seccomp/audit.c`, `seccomp/guard.c`. |
+| `app/src/soloist/jniLibs/arm64-v8a/libsq*.so` | Square's prebuilt runtime, byte for byte: patched Debian glibc 2.41 (LGPL-2.1+), libgcc/libatomic (GPL-3.0 + GCC RLE), the launcher, libpulse, audit, guard. Packaged with an extra jniLibs srcDir, `keepDebugSymbols += "**/libsq*.so"` and `useLegacyPackaging = true`, so they are extracted to `nativeLibraryDir`, the only place an app targeting API 29+ may run code from. |
+| `APP/playback/soloist/SoloistRuntime.kt` | Square's, unchanged: links under glibc's names in `filesDir/soloist/lib`, CA bundle, resolv.conf, the key file, the launch line and environment, Soloist's prefs (quality, normalisation). |
+| `APP/playback/soloist/SoloistDownload.kt` | Square's, unchanged: Soloist's tar.gz from `soloist-builds.spotifycdn.com`, with progress, `If-Modified-Since` checks once a day and at every launch, a forced check when a run gives up. Never bundled. |
+| `APP/playback/soloist/SoloistEngine.kt` | From Square's: the run (launch, log, restarts, stray processes, offline sign-in retries, give-up when a build expires or it keeps crashing), the WebSocket (signed in, playing, pause/resume/seek), the Connect play through the librespot session (`NativeBridge.remoteCommand`, Square's retries for a device Spotify does not know yet), setup state. `isSetUp(context)` is the switch the rest of the app reads. Square's queue edits, smart shuffle, DJ, own lists and song-placement clock are left out. |
+| `APP/playback/soloist/SoloistAudio.kt` | After Square's: reads the FIFO (`H`, `A`, `P`, `R`, `F`, `L` packets), converts to 16-bit stereo 44.1 kHz, and hands it to `LibrespotPcm` instead of an AudioTrack. |
+| `APP/playback/soloist/ZeroConf.kt` | Square's: announces Soloist's Connect sign-in service through `NsdManager` (Soloist's own mDNS finds no IPv4 address in the sandbox), as "*phone* (BitChord Spot)". |
+| `APP/ui/screens/SoloistSetup.kt` | Soloist's three steps on the Spotify page (key, download with progress, sign-in), in the setup (as step 3) and once signed in. Built from `SettingsGroup`/`SettingsRow`/`RowDivider`, `SetupStep`, `SetupActionPill`, `PillTextField`, `PrimaryButton` and the Drive page's `DriveProgressBar`. |
+
+**Not ported:** `ContextSort` (it names a playlist's sort for a context
+Soloist plays; BitChord never sends Soloist a context, see below) and almost
+all of `SoloistPlayer` (Square's player over Soloist's own queue).
+
+### How a track plays
+
+BitChord's queue stays the queue: Soloist is driven one track at a time from
+BitChord's ExoPlayer, through the same `LibrespotDataSource` and
+`LibrespotPcm` as librespot (section 9, section 14).
+
+1. `LibrespotDataSource.start` asks `soloistDurationMs()`: a `spotify:track:`
+   (not an episode), Soloist set up, online, not downloaded
+   (`SpotifyDownloads.isDownloaded`), Soloist up and signed in within 12 s
+   (`awaitReady`, which starts it), and the track's length known (librespot's
+   metadata through the session, `NativeBridge.tracksMetadata`, the same
+   length librespot's marks carry). Otherwise librespot plays as before.
+2. `LibrespotPcm.begin(uri, byte, soloist = true)`: the read is marked as
+   Soloist's, so librespot's sink never writes into it and Soloist's PCM
+   never lands in a librespot read. librespot is paused.
+3. `SoloistAudio.expect(read, uri, positionMs, durationMs)`, then
+   `SoloistEngine.load`: a WebSocket `seek` (+ `play`) when Soloist already
+   has that track (ExoPlayer's seeks reopen the source), else a Connect
+   `play` of the track as its own context (`context://<uri>?spotify-apply-lenses=autoplay`,
+   `seek_to`, shuffle/repeat off), exactly the body Square sends.
+4. Soloist answers a play or a seek by flushing its stream (`F`) or opening a
+   new one (`H`). The first music after that is the track at the place asked
+   for: `SoloistAudio` marks it (`LibrespotPcm.markSoloist`, the same
+   alignment as librespot's `mark`) and hands the PCM over
+   (`offerSoloist`). A seek that brings no answer in 4 s is sent again as a
+   play; a play that brings none in 20 s, or that Soloist refuses, falls back
+   to librespot for that open.
+5. The stream is cut at the track's stated length, as for librespot. The
+   data source ends, ExoPlayer opens the next item while this one still plays
+   from its buffer, and the next play is sent: **gapless**. Soloist's own
+   autoplay after the track is dropped. Closing a source pauses Soloist when
+   no other read wants it.
+6. A flush or new stream with no command of ours behind it (Soloist's track
+   ending a little early into the next, something else moving it): near the
+   end the song is over (padded with silence), elsewhere the read stalls and
+   the data source asks for its place again.
+7. Paused in BitChord, the read's buffer fills and Soloist would block on the
+   FIFO. After 20 s of that Soloist gets a real `pause`; what was on its way
+   is held in `SoloistAudio` and handed over first when the player reads
+   again, then Soloist is resumed.
+
+So the queue, notification, lock screen, seek, sleep timer, equaliser,
+crossfade and Automix are BitChord's, unchanged. Both crossfade players share
+Soloist the way they share librespot (`LibrespotPcm` hands the decoder over).
+libpulse is started with `SQUARE_XFADE_MS=0` and `SQUARE_XFADE_MAX_MS=0`: no
+dissolves of its own, the PCM is the song as decoded. Soloist plays at
+quality 4 (320 kbps, as librespot here), with Spotify's normalisation
+following BitChord's Loudness row (read when Soloist starts).
+
+Why not hand Soloist the queue (as Square does): BitChord's queue, shuffle,
+repeat and Automix would no longer be BitChord's, and the queue would have to
+be mirrored both ways. One track at a time costs a Connect play per track
+(about half a second, hidden by ExoPlayer reading ahead) and keeps the rest
+of the app as it was.
+
+### Running and signing in
+
+- `PlaybackService.onCreate` calls `SoloistEngine.startIfPossible` (key and
+  binary present), so Soloist has signed in and Spotify knows its device by
+  the first song (Spotify answers 404/410/502 for up to about 30 s after a
+  device first signs in; the play retries meanwhile). The Spotify page starts
+  it as soon as a key and the binary are there, for the pairing.
+- Launch: `libsqlaunch.so soloist libsqld.so --library-path lib @BIN -n
+  "<phone> (BitChord Spot)" -D data -C cache -z <MB> -i 100 -w 127.0.0.1:0 -v
+  -k <key>`, environment from `SoloistRuntime.environment` plus
+  `SQUARE_PCM_FIFO`. The key is never logged (lines are scrubbed).
+- Sign-in is Square's: Connect pairing. Soloist serves ZeroConf; `ZeroConf`
+  announces it; the user picks the device in a Spotify app on the same Wi-Fi.
+  Square has no in-app sign-in for Soloist, so none was ported. (Building a
+  ZeroConf `addUser` blob from librespot's stored credentials is a possible
+  follow-up, untested.)
+- A run that exits unasked is started again once; two quick exits in a row
+  or an expired build give up (`failed`, shown on the Spotify page) and
+  librespot plays until a new key, a new build or a new launch.
+
+### targetSdk 36
+
+Square targets 35, BitChord 36. Nothing in 36 changes what `launch.c`
+relies on: since API 29 an app may not execute files from its data dir
+(hence the memfd and `nativeLibraryDir`), and mapping an anonymous memfd as
+code is what ART's JIT does. Android 17's refusal of an open of a memory file
+by path is a platform SELinux rule, not a targetSdk one, and `launch.c`
+already maps the descriptor it holds, keeping `/proc/self/fd/N` only as the
+fallback where that mapping is refused.
+
+### For track R (key refusals, branch sp-refusal)
+
+`LibrespotEngine`'s `key_refused` handling and the refusal/unreachable strings
+are unchanged here. `SoloistEngine.isSetUp(context)` says whether Soloist is
+the player; a refusal message could point the user to Soloist's setup when it
+is false.
+

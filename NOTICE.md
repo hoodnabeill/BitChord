@@ -51,6 +51,28 @@ its code are their work.
   wording follow Square's onboarding. Package names were changed
   (`dev.lelonio.square` to `com.music.bitchord`) and Square's DJ module was
   left out. Square's licence is kept in `native/LICENSE-Square`.
+- **Square's Soloist runtime and player** (phase S), GPL-3.0 like the rest of
+  Square: `soloist/` (`launch/launch.c`, `pulse/pulse.c`, `seccomp/audit.c`,
+  `seccomp/guard.c`, README) and the prebuilt
+  `app/src/soloist/jniLibs/arm64-v8a/libsq*.so` are Square's, copied byte for
+  byte; `app/src/main/java/com/music/bitchord/playback/soloist/`
+  (`SoloistRuntime`, `SoloistDownload`, `ZeroConf` unchanged but for the
+  package; `SoloistEngine`, `SoloistAudio` adapted to feed BitChord's player)
+  and the Soloist steps of the Spotify page follow Square's code and wording.
+  Inside those libraries:
+  - `libsqld.so`, `libsqc.so`, `libsqm.so`, `libsqpthread.so`, `libsqdl.so`,
+    `libsqrt.so` are the **GNU C Library** from Debian's
+    `glibc 2.41-12+deb13u5` (arm64), under the **GNU Lesser General Public
+    License 2.1 or later**. Source: Debian's source package of that version
+    (`apt-get source glibc=2.41-12+deb13u5`, or snapshot.debian.org); the only
+    changes are the byte patches listed in `soloist/README.md`.
+  - `libsqgcc.so` and `libsqatomic.so` are libgcc_s and libatomic from the same
+    Debian release, under the **GPL-3.0 with the GCC Runtime Library
+    Exception**.
+  - **Spotify Soloist** itself is Spotify's software and is not included or
+    redistributed: the app downloads it on the user's device from Spotify's
+    CDN and runs it with the user's own Soloist key, under Spotify's terms for
+    Soloist. See `docs/SOLOIST.md`.
 - **librespot** by Paul Lietar and the librespot contributors
   ([github.com/librespot-org/librespot](https://github.com/librespot-org/librespot)),
   MIT licence: the Spotify engine. `librespot-core`, `librespot-playback` and

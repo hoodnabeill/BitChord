@@ -1341,6 +1341,34 @@
     <string name="spotify_setup_playback_button">Sign in to play</string>
     <string name="spotify_setup_playback_done">Playback allowed</string>
     <string name="spotify_setup_waiting">Waiting for Spotify in the browser…</string>
+    <!-- Spotify's Soloist player, set up on the Spotify page (phase S); wording after Square's Soloist guide. -->
+    <string name="spotify_soloist_header_step">3 · Spotify\'s own player</string>
+    <string name="spotify_soloist_header">Spotify\'s own player</string>
+    <string name="spotify_soloist_intro">Optional. If Spotify refuses to play songs on this account, BitChord Spot can play them through Soloist, Spotify\'s own player for devices. It comes from Spotify, runs inside the app and needs a free Soloist key of your own, which stays on this phone.</string>
+    <string name="spotify_soloist_open_key_page">Open the Soloist key page</string>
+    <string name="spotify_soloist_key_host" translatable="false">developer.spotify.com/dashboard/soloist</string>
+    <string name="spotify_soloist_step_login">Log in with the Spotify account you listen with.</string>
+    <string name="spotify_soloist_step_create">Make a Soloist key and copy it.</string>
+    <string name="spotify_soloist_step_paste">Paste it below and press Save key.</string>
+    <string name="spotify_soloist_key_hint">Soloist key</string>
+    <string name="spotify_soloist_save_key">Save key</string>
+    <string name="spotify_soloist_key_saved">Soloist key saved</string>
+    <string name="spotify_soloist_download">Download Soloist</string>
+    <string name="spotify_soloist_downloaded">Soloist downloaded</string>
+    <string name="spotify_soloist_downloading">Downloading…</string>
+    <string name="spotify_soloist_downloading_percent">Downloading… %1$d%%</string>
+    <string name="spotify_soloist_download_failed">Download failed: %1$s</string>
+    <string name="spotify_soloist_expires">Works for %1$d more days. Tap to check for a new build.</string>
+    <string name="spotify_soloist_check_update">Tap to check for a new build.</string>
+    <string name="spotify_soloist_download_note">Soloist comes from Spotify\'s servers, about 13 MB, and is never part of BitChord Spot itself. A build works for about 90 days; the app fetches the next one by itself.</string>
+    <string name="spotify_soloist_sign_in">Sign Soloist in</string>
+    <string name="spotify_soloist_sign_in_wait">Save a key and download Soloist first.</string>
+    <string name="spotify_soloist_sign_in_pair">Open the Spotify app on a phone or computer on this Wi-Fi, tap the devices button and choose %1$s.</string>
+    <string name="spotify_soloist_signed_in">Signed in as %1$s</string>
+    <string name="spotify_soloist_sign_in_note">Soloist signs in through Spotify Connect, the way a speaker does, and only once: after that it signs itself in whenever it starts. Once it is signed in, Spotify songs play through it.</string>
+    <string name="spotify_soloist_launch_failed">Soloist didn\'t start. Tap to try again.</string>
+    <string name="spotify_soloist_error">Soloist says: %1$s</string>
+    <string name="spotify_soloist_failed">Soloist stopped working, so librespot plays for now. Tap to try Soloist again.</string>
     <string name="onboarding_title">Millions of songs, stream on BitChord</string>
     <string name="onboarding_name_prompt">What should we call you?</string>
     <string name="onboarding_name_hint">Your name</string>
