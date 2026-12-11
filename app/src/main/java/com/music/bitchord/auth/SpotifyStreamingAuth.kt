@@ -177,6 +177,8 @@ object SpotifyStreamingAuth {
         signInJob?.cancel()
         clearTokens()
         app?.let(EngineCredentials::clear)
+        // A refusal was this account's; the next one is not known to be refused.
+        app?.let(com.music.bitchord.playback.librespot.LibrespotSession::forgetAccountRefusal)
         _status.value = SpotifyAuth.Status.Idle
         publish()
     }

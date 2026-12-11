@@ -5,7 +5,7 @@ name: Spotify port (dev debug APK)
 
 on:
   push:
-    branches: [spotify-port]
+    branches: [spotify-port, sp-refusal]
   workflow_dispatch:
 
 concurrency:
@@ -147,7 +147,8 @@ jobs:
           ./gradlew :app:testDevDebugUnitTest -Pbitchord.bundleWear=false --stacktrace \
             --tests 'com.music.bitchord.data.spotify.*' \
             --tests 'com.music.bitchord.auth.SpotifyTokensTest' \
-            --tests 'com.music.bitchord.auth.SpotifyLoopbackTest'
+            --tests 'com.music.bitchord.auth.SpotifyLoopbackTest' \
+            --tests 'com.music.bitchord.playback.librespot.*'
 
       - name: Upload unit test report
         if: failure() && steps.unit_tests.outcome == 'failure'

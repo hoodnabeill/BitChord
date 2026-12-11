@@ -515,8 +515,34 @@ How a Spotify track reaches ExoPlayer:
   the notice strip above the mini player (`LibrespotSession.messages`,
   collected in `MainActivity`), and throws `AccountProblem`; `recoverFrom`
   pauses on it instead of skipping through the queue. Not signed in to
-  playback gives "Sign in to play first...". `unavailable` and Spotify
-  refusing audio keys (`key_refused`) have their own notices.
+  playback gives "Sign in to play first...". `unavailable` has its own
+  notice; Spotify refusing audio keys (`key_refused`) is described below.
+- **Key refusals** (phase R, after Square's `LibrespotPlayer.onKeyRefused`):
+  some accounts are refused every audio key in players like this one
+  (librespot#1649), and any account is refused for a minute after a burst of
+  requests. The audio_key patch reports `key_refused` with a number: 0 keys
+  are given again, 1 refused, 2 refused to the account (about 70 s of
+  refusals with no key ever given). `LibrespotEngine` hands it to
+  `LibrespotSession.onKeyRefused`; the pure state is `KeyRefusals` (unit
+  tested). 0 clears everything. 1 says "Spotify is refusing songs right now.
+  Try again in a minute." once per run of refusals. 2 says, once, that this
+  account is refused in players like this one and that Soloist, Spotify's
+  own player, is the way to play it. The account flag is kept across
+  restarts (prefs `librespot_keys`, key `account_refused`, as Square's
+  `square_keys`) so a fresh start says the right advice at once; it is
+  forgotten when a key comes back, when a streamed (not downloaded) song
+  starts (`LibrespotSession.onSongStreamed`), or on a playback sign-out.
+  While refusals are active, a song that times out at the start (30 s) or
+  comes back `unavailable` says the refusal notice, never "Couldn't reach
+  Spotify", and throws `LibrespotSession.KeysRefused` (an `AccountProblem`),
+  so `recoverFrom` pauses on it instead of skipping through the queue.
+- **Routing hook for Soloist:** `LibrespotSession.accountRefused(context)`
+  is true while the account is known to be refused (cheap, any thread;
+  `LibrespotSession.accountRefusal` is the same as a `StateFlow`, and
+  `refusingKeys` says whether a run of refusals is going on). The Soloist
+  track can route playback to Spotify's own player while it is true. Only a
+  song streaming through the engine clears it, so Soloist should still let
+  the engine try now and then, or offer a way back.
 - Spotify tracks get no AutoPlay batch (`youtubeSeedFor` returns null for
   `spotify:` ids) and no read-ahead (`AudioCache.prefetchQueue` skips them).
   "Start radio" plays the song on its own.
@@ -594,6 +620,7 @@ Ported from Square's `native/` crate and its Kotlin bindings.
 | `APP/playback/librespot/LibrespotPcm.kt` | What the sink writes to (phase C; replaced phase A's AudioTrack output): the marked, bounded PCM buffer `LibrespotDataSource` reads. See section 9. |
 | `APP/playback/librespot/LibrespotEngine.kt` | Start-up helper: `prepare(context)`, persisted Connect device id, `start(...)`, events as a `SharedFlow` (also forwarded to `LibrespotPcm`). |
 | `APP/playback/librespot/LibrespotSession.kt`, `LibrespotDataSource.kt` | Engine start / Premium check / notices, and the WAV stream ExoPlayer reads. See section 9. |
+| `APP/playback/librespot/KeyRefusals.kt` | The 0/1/2 key-refusal states and which notice each says (phase R). See section 9. |
 
 Build: `cargoBuild` in `app/build.gradle.kts` runs
 `cargo ndk -t arm64-v8a -P 26 -o app/build/rustJniLibs build --release` in

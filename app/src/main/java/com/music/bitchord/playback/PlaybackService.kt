@@ -4738,8 +4738,9 @@ class PlaybackService : MediaLibraryService() {
         val uri = item.localConfiguration?.uri
         val position = player.currentPosition.coerceAtLeast(0L)
         // A Spotify account that cannot play (not Premium, playback not signed
-        // in) fails every track the same way: stop on this one, which the
-        // notice strip has explained, rather than skipping through the queue.
+        // in, Spotify refusing the audio keys songs need) fails every track the
+        // same way: stop on this one, which the notice strip has explained,
+        // rather than skipping through the queue.
         if (spotifyAccountProblem(error)) {
             TrackLog.w("BitChord", "Spotify can't play for this account; pausing", error, about = mediaId)
             player.pause()
@@ -5240,7 +5241,8 @@ class PlaybackService : MediaLibraryService() {
 
     /**
      * True when [error] (at any depth of Media3's wrapping) is librespot
-     * refusing this account, such as a Free account or a signed-out session.
+     * refusing this account, such as a Free account, a signed-out session or
+     * Spotify refusing audio keys (`LibrespotSession.KeysRefused`).
      */
     private fun spotifyAccountProblem(error: Throwable?): Boolean {
         var cause = error

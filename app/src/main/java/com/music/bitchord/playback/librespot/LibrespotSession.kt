@@ -20,8 +20,11 @@ import com.music.bitchord.download.SpotifyDownloads
 import com.music.bitchord.playback.AudioOutputStatus
 import com.music.bitchord.playback.AudioRouting
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.runBlocking
 import java.io.IOException
 import java.util.Locale
@@ -54,14 +57,45 @@ object LibrespotSession {
 
     /**
      * A failure no retry can fix until the listener does something: the
-     * account is not Premium, or playback is not signed in. Extends the
+     * account is not Premium, playback is not signed in, or Spotify is
+     * refusing the keys songs need ([KeysRefused]). Extends the
      * resolver's "permanently unplayable" so the playback service gives up on
      * the track at once instead of retrying it.
      */
-    class AccountProblem(message: String) : StreamResolver.PermanentlyUnplayableException(message)
+    open class AccountProblem(message: String) : StreamResolver.PermanentlyUnplayableException(message)
+
+    /**
+     * A song that could not start while Spotify refuses audio keys. An
+     * [AccountProblem], so the playback service pauses on it, with the refusal
+     * notice on the strip, instead of skipping through the whole queue: every
+     * song after it would be refused the same way.
+     */
+    class KeysRefused(message: String) : AccountProblem(message)
 
     @Volatile
     private var started = false
+
+    private const val KEY_PREFS = "librespot_keys"
+    private const val KEY_ACCOUNT_REFUSED = "account_refused"
+
+    /** Guards [refusals]. */
+    private val keyLock = Any()
+
+    /** Spotify refusing audio keys; see [onKeyRefused]. */
+    private var refusals = KeyRefusals()
+
+    @Volatile
+    private var keyPrefs: android.content.SharedPreferences? = null
+
+    private val _accountRefusal = MutableStateFlow(false)
+
+    /**
+     * True while Spotify refuses this account every song in players like this
+     * one (librespot#1649), for observers such as a Settings row. Only filled
+     * in once something has passed a context here; [accountRefused] reads it
+     * with one.
+     */
+    val accountRefusal: StateFlow<Boolean> = _accountRefusal.asStateFlow()
 
     /** Set when Spotify refused the account for not being Premium; cleared by the next sign-in. */
     @Volatile
@@ -78,12 +112,125 @@ object LibrespotSession {
     var offline = false
         private set
 
-    fun say(@StringRes message: Int) {
+    /**
+     * Puts [message] on the notice strip. [urgent] skips the five-second
+     * quiet that keeps a queue failing the same way to one notice: for a
+     * notice whose advice replaces the one just said.
+     */
+    fun say(@StringRes message: Int, urgent: Boolean = false) {
         // Every track of a queue fails the same way; one notice is enough.
         val now = android.os.SystemClock.elapsedRealtime()
-        if (now - lastMessageAt < 5_000L) return
+        if (!urgent && now - lastMessageAt < 5_000L) return
         lastMessageAt = now
         _messages.tryEmit(message)
+    }
+
+    // ---- Spotify refusing audio keys, after Square's onKeyRefused ----------
+
+    /**
+     * Whether Spotify refuses this account every song in players like this one
+     * (librespot#1649), so that nothing BitChord Spot's own engine does will
+     * play it. Kept across restarts; forgotten when a song streams, when a key
+     * comes back, or when playback is signed out.
+     *
+     * The hook for Soloist (Spotify's own player, coming in Settings, Spotify):
+     * when this is true, playback can be routed there instead of through
+     * [LibrespotDataSource]. Soloist should still let the engine try now and
+     * then (or offer a way back), since only a song streaming here clears it.
+     * Cheap; safe on any thread.
+     */
+    fun accountRefused(context: Context): Boolean {
+        remember(context)
+        return synchronized(keyLock) { refusals.accountRefused }
+    }
+
+    /** True while Spotify is refusing keys: from a refusal until a key comes back or a song plays. */
+    val refusingKeys: Boolean
+        get() = synchronized(keyLock) { refusals.refusing }
+
+    /** Loads the kept account refusal the first time a context comes by. */
+    private fun remember(context: Context) {
+        if (keyPrefs != null) return
+        synchronized(keyLock) {
+            if (keyPrefs != null) return
+            val prefs = context.applicationContext.getSharedPreferences(KEY_PREFS, Context.MODE_PRIVATE)
+            // Kept from an earlier run, unless this run already knows better.
+            if (prefs.getBoolean(KEY_ACCOUNT_REFUSED, false) && !refusals.refusing) {
+                refusals = KeyRefusals(accountRefused = true)
+            }
+            keyPrefs = prefs
+            _accountRefusal.value = refusals.accountRefused
+        }
+    }
+
+    /**
+     * The engine's `key_refused` event: 0 over, 1 refused, 2 refused to this
+     * account whatever is tried (see `Refusal` in the audio_key patch). From
+     * the engine's event thread.
+     *
+     * Said in words, once for a run of refusals and once more if the run turns
+     * out to be the account's: otherwise the song sits at the start with no
+     * time on it, which looks like the app broken.
+     */
+    fun onKeyRefused(what: Long) {
+        val notice = synchronized(keyLock) {
+            val notice = refusals.onEvent(what)
+            keepAccountRefused()
+            notice
+        }
+        Log.i(TAG, "audio keys: ${if (what == 0L) "given again" else "refused ($what)"}")
+        notice?.let { say(messageFor(it), urgent = it == KeyRefusals.Notice.ACCOUNT) }
+    }
+
+    /**
+     * A Spotify song has started streaming: keys are being given. Not called
+     * for a downloaded song, which the engine plays with the key it kept.
+     */
+    fun onSongStreamed() {
+        synchronized(keyLock) {
+            if (!refusals.refusing && !refusals.accountRefused) return
+            refusals.onSongPlayed()
+            keepAccountRefused()
+        }
+    }
+
+    /** Playback was signed out: the next account is not known to be refused. */
+    fun forgetAccountRefusal(context: Context) {
+        remember(context)
+        synchronized(keyLock) {
+            refusals.forgetAccount()
+            keepAccountRefused()
+        }
+    }
+
+    /**
+     * For a song that did not start: if Spotify is refusing keys, says why
+     * (never "couldn't reach Spotify": the connection is fine) and returns the
+     * exception to throw, which stops the queue on this song. Null otherwise.
+     */
+    fun refusalFor(trackUri: String): KeysRefused? {
+        val notice = synchronized(keyLock) {
+            if (!refusals.refusing) return null
+            refusals.notice
+        }
+        say(messageFor(notice))
+        return KeysRefused("Spotify is refusing the audio keys $trackUri needs")
+    }
+
+    @StringRes
+    private fun messageFor(notice: KeyRefusals.Notice): Int = when (notice) {
+        KeyRefusals.Notice.NOW -> R.string.spotify_keys_refused
+        KeyRefusals.Notice.ACCOUNT -> R.string.spotify_keys_refused_account
+    }
+
+    /** Caller holds [keyLock]. Writes the account flag through, if it changed. */
+    private fun keepAccountRefused() {
+        val refused = refusals.accountRefused
+        if (_accountRefusal.value == refused) return
+        _accountRefusal.value = refused
+        val editor = keyPrefs?.edit() ?: return
+        if (refused) editor.putBoolean(KEY_ACCOUNT_REFUSED, true) else editor.remove(KEY_ACCOUNT_REFUSED)
+        editor.apply()
     }
 
     /**
@@ -96,6 +243,8 @@ object LibrespotSession {
     @Synchronized
     fun ensureReady(context: Context) {
         val app = context.applicationContext
+        // Before the engine can report a refusal, which reads the kept one.
+        remember(app)
         if (!SpotifyStreamingAuth.signedIn.value) {
             if (started) shutdown()
             if (premiumRefused) {

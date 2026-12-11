@@ -141,6 +141,10 @@ back), `librespot/LibrespotPcm` (the buffer that paces the decoder).
 | 7.2 | Force-stop BitChord Spot, open it, play. | Plays without signing in again (the engine logs in with the credential it kept in `files/librespot`). | yes |
 | 7.3 | Check the account's devices in another Spotify client while BitChord plays. | No "BitChord Spot" device is listed: the Connect device is kept hidden (BitChord's player, not Spotify Connect, owns the queue). | yes |
 | 7.4 | Logcat tag `bitchordcore` / `LibrespotSession` on first play. | "engine started", then librespot loading the track. | yes |
+| 7.5 | On an account Spotify refuses audio keys (librespot#1649; the owner's is one), play a song. | Within seconds, once: "Spotify is refusing songs right now. Try again in a minute." The song stays at the start and the player pauses on it; it does **not** skip through the queue. Logcat `LibrespotSession`: "audio keys: refused (1)". | yes |
+| 7.6 | Same account: keep trying songs for over a minute (about 70 s of refusals with no key given). | Once: "Spotify refuses this account in players like this one. Soloist, Spotify's own player, is the way to play it (coming in Settings, Spotify)." Logcat "audio keys: refused (2)". Never "Couldn't reach Spotify to play that" while refusals go on, including on the next song after a 30 s start timeout. | yes |
+| 7.7 | After 7.6, force-stop BitChord Spot, open it, play. | The first refusal says the account notice at once, not "try again in a minute" (`librespot_keys` prefs, `account_refused`). | yes |
+| 7.8 | On a working account (or once keys come back), play a streamed song. | Plays as usual; no refusal notice. A kept account refusal is forgotten (Logcat "audio keys: given again" when it follows refusals). Signing out of playback also forgets it. | yes |
 
 ## 8. Airplane mode / offline
 
@@ -195,12 +199,16 @@ Run by CI on every push to `spotify-port` (step "Unit tests (Spotify port)"):
 ```
 ./gradlew :app:testDevDebugUnitTest \
   --tests 'com.music.bitchord.data.spotify.*' \
-  --tests 'com.music.bitchord.auth.SpotifyTokensTest'
+  --tests 'com.music.bitchord.auth.SpotifyTokensTest' \
+  --tests 'com.music.bitchord.auth.SpotifyLoopbackTest' \
+  --tests 'com.music.bitchord.playback.librespot.*'
 ```
 
 - `app/src/test/java/com/music/bitchord/auth/SpotifyTokensTest.kt`
 - `app/src/test/java/com/music/bitchord/data/spotify/SpotifyRetryTest.kt`
 - `app/src/test/java/com/music/bitchord/data/spotify/SpotifyMappersTest.kt`
+- `app/src/test/java/com/music/bitchord/playback/librespot/KeyRefusalsTest.kt`
+  (the 0/1/2 key-refusal states and which notice each says)
 
 Upstream's own unit tests target the YouTube Music behaviour and are not run
 by this workflow.

@@ -103,6 +103,7 @@ class LibrespotDataSource(context: Context) : BaseDataSource(/* isNetwork = */ t
                 // The session dropped under the song, or a command went
                 // missing: ask for it again from where the listener is.
                 if (++recoveries > MAX_RECOVERIES) {
+                    LibrespotSession.refusalFor(trackUri)?.let { throw it }
                     LibrespotSession.say(R.string.spotify_play_unreachable)
                     throw IOException("Spotify stopped sending audio for $trackUri", stalled)
                 }
@@ -142,9 +143,16 @@ class LibrespotDataSource(context: Context) : BaseDataSource(/* isNetwork = */ t
                 startPlaying = true,
                 positionMs = LibrespotPcm.byteToMs(dataByte).toInt(),
             )
-            return LibrespotPcm.awaitStart(id, START_TIMEOUT_MS)
+            val durationMs = LibrespotPcm.awaitStart(id, START_TIMEOUT_MS)
+            // Audio came: Spotify is giving keys again. A download plays with
+            // the key it kept, so it says nothing about that.
+            if (!isDownloaded(trackUri)) LibrespotSession.onSongStreamed()
+            return durationMs
         } catch (unavailable: LibrespotPcm.Unavailable) {
             finishRead()
+            // While Spotify refuses keys, a song that can't load is the
+            // refusal, not this song: stop on it rather than skip the queue.
+            if (!LibrespotSession.offline) LibrespotSession.refusalFor(trackUri)?.let { throw it }
             LibrespotSession.say(
                 if (LibrespotSession.offline) R.string.spotify_play_unreachable else R.string.spotify_song_not_playable,
             )
@@ -153,6 +161,8 @@ class LibrespotDataSource(context: Context) : BaseDataSource(/* isNetwork = */ t
             )
         } catch (stalled: LibrespotPcm.Stalled) {
             finishRead()
+            // The connection is fine while keys are refused: say the refusal.
+            if (!LibrespotSession.offline) LibrespotSession.refusalFor(trackUri)?.let { throw it }
             LibrespotSession.say(R.string.spotify_play_unreachable)
             throw IOException("Spotify didn't start $trackUri", stalled)
         } catch (superseded: LibrespotPcm.Superseded) {
@@ -235,6 +245,10 @@ class LibrespotDataSource(context: Context) : BaseDataSource(/* isNetwork = */ t
             if (uri.scheme != "bitchord" || uri.authority == "source") return null
             return mediaIdIn(uri)?.takeIf { it.startsWith("spotify:track:") || it.startsWith("spotify:episode:") }
         }
+
+        /** Whether [trackUri] is a download the engine plays from the phone. */
+        private fun isDownloaded(trackUri: String): Boolean =
+            runCatching { com.music.bitchord.download.Downloads.saved.value.containsKey(trackUri) }.getOrDefault(false)
 
         private fun dataOffset(wavPosition: Long): Long = (wavPosition - HEADER_BYTES).coerceAtLeast(0L)
 
