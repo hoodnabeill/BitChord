@@ -36,8 +36,9 @@ object LibrespotEngine {
     private val listener = object : NativeEvents {
         override fun onEvent(type: String, uri: String, positionMs: Long) {
             LibrespotPcm.onEngineEvent(type, uri)
-            // Spotify refusing the keys a song needs (see the audio_key patch).
-            if (type == "key_refused") LibrespotSession.say(com.music.bitchord.R.string.spotify_key_refused)
+            // Spotify refusing the keys a song needs, or giving them again
+            // (see the audio_key patch): 0 over, 1 refused, 2 the account's.
+            if (type == "key_refused") LibrespotSession.onKeyRefused(positionMs)
             _events.tryEmit(LibrespotEvent(type, uri, positionMs))
         }
     }

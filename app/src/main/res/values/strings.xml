@@ -1536,5 +1536,7 @@
     <string name="spotify_play_sign_in">Sign in to play first: Settings, Account &amp; integrations, Spotify.</string>
     <string name="spotify_play_unreachable">Couldn\'t reach Spotify to play that. Check the connection and try again.</string>
     <string name="spotify_song_not_playable">Spotify can\'t play this song here.</string>
-    <string name="spotify_key_refused">Spotify refused to play this song on this account.</string>
+    <!-- Spotify refusing the audio keys songs need, after Square's playback_refused / playback_refused_account -->
+    <string name="spotify_keys_refused">Spotify is refusing songs right now. Try again in a minute.</string>
+    <string name="spotify_keys_refused_account">Spotify refuses this account in players like this one. Soloist, Spotify\'s own player, is the way to play it (coming in Settings, Spotify).</string>
 </resources>
