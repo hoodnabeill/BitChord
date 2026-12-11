@@ -5,7 +5,7 @@ name: Spotify port (dev debug APK)
 
 on:
   push:
-    branches: [spotify-port, sp-refusal]
+    branches: [spotify-port]
   workflow_dispatch:
 
 concurrency:
@@ -121,14 +121,17 @@ jobs:
           chmod +x gradlew
           ./gradlew :app:assembleDevDebug -Pbitchord.bundleWear=false -Pbitchord.abis=arm64-v8a --stacktrace
 
-      - name: Check the APK carries the librespot core
+      - name: Check the APK carries the librespot core and Soloist's runtime
         run: |
           APK="$(ls app/build/outputs/apk/dev/debug/*.apk | head -n1)"
           unzip -l "$APK" | grep -E 'lib/.*\.so$' || true
-          if ! unzip -l "$APK" | grep -q 'lib/arm64-v8a/libbitchordcore.so'; then
-            echo "::error::libbitchordcore.so is missing from $APK"
-            exit 1
-          fi
+          for lib in libbitchordcore.so libsqlaunch.so libsqld.so libsqc.so libsqm.so libsqpthread.so \
+                     libsqdl.so libsqrt.so libsqgcc.so libsqatomic.so libsqpulse.so libsqaudit.so libsqguard.so; do
+            if ! unzip -l "$APK" | grep -q "lib/arm64-v8a/$lib"; then
+              echo "::error::$lib is missing from $APK"
+              exit 1
+            fi
+          done
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
@@ -170,7 +173,11 @@ jobs:
         run: |
           ./gradlew :app:assembleDevRelease -Pbitchord.bundleWear=false -Pbitchord.abis=arm64-v8a --stacktrace
           ls -l app/build/outputs/apk/dev/release/
-          unzip -l app/build/outputs/apk/dev/release/*.apk | grep -q 'lib/arm64-v8a/libbitchordcore.so'
+          APK="$(ls app/build/outputs/apk/dev/release/*.apk | head -n1)"
+          for lib in libbitchordcore.so libsqlaunch.so libsqld.so libsqc.so libsqm.so libsqpthread.so \
+                     libsqdl.so libsqrt.so libsqgcc.so libsqatomic.so libsqpulse.so libsqaudit.so libsqguard.so; do
+            unzip -l "$APK" | grep -q "lib/arm64-v8a/$lib" || { echo "::error::$lib is missing from $APK"; exit 1; }
+          done
 
       - name: Job summary
         if: always()

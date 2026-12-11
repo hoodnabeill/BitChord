@@ -142,7 +142,7 @@ back), `librespot/LibrespotPcm` (the buffer that paces the decoder).
 | 7.3 | Check the account's devices in another Spotify client while BitChord plays. | No "BitChord Spot" device is listed: the Connect device is kept hidden (BitChord's player, not Spotify Connect, owns the queue). | yes |
 | 7.4 | Logcat tag `bitchordcore` / `LibrespotSession` on first play. | "engine started", then librespot loading the track. | yes |
 | 7.5 | On an account Spotify refuses audio keys (librespot#1649; the owner's is one), play a song. | Within seconds, once: "Spotify is refusing songs right now. Try again in a minute." The song stays at the start and the player pauses on it; it does **not** skip through the queue. Logcat `LibrespotSession`: "audio keys: refused (1)". | yes |
-| 7.6 | Same account: keep trying songs for over a minute (about 70 s of refusals with no key given). | Once: "Spotify refuses this account in players like this one. Soloist, Spotify's own player, is the way to play it (coming in Settings, Spotify)." Logcat "audio keys: refused (2)". Never "Couldn't reach Spotify to play that" while refusals go on, including on the next song after a 30 s start timeout. | yes |
+| 7.6 | Same account: keep trying songs for over a minute (about 70 s of refusals with no key given). | Once (Soloist not set up): "Spotify refuses this account in players like this one. Set up Soloist, Spotify's own player, to play it: Settings, Account & integrations, Spotify." (With Soloist set up, songs play through it instead; see 12.15, 12.16.) Logcat "audio keys: refused (2)". Never "Couldn't reach Spotify to play that" while refusals go on, including on the next song after a 30 s start timeout. | yes |
 | 7.7 | After 7.6, force-stop BitChord Spot, open it, play. | The first refusal says the account notice at once, not "try again in a minute" (`librespot_keys` prefs, `account_refused`). | yes |
 | 7.8 | On a working account (or once keys come back), play a streamed song. | Plays as usual; no refusal notice. A kept account refusal is forgotten (Logcat "audio keys: given again" when it follows refusals). Signing out of playback also forgets it. | yes |
 
@@ -205,6 +205,30 @@ until a tag is pushed, the release build check at the end of
 
 Code: `data/AppUpdateChecker.kt`, `PortFeatures.updates`, the `release`
 build type and `dev` flavor in `app/build.gradle.kts`.
+
+## 12. Soloist, Spotify's own player (phase S)
+
+| # | Do this | Expect | Phone |
+|---|---|---|---|
+| 12.1 | Fresh install, finish the Client ID setup and "Sign in to play". On the Spotify page, under "3 · Spotify's own player": open the key page, make a Soloist key, paste it, Save key. | The field gives way to "Soloist key saved" with a masked key and Change. Rows drawn like the rest of the page. | yes |
+| 12.2 | Tap Download Soloist. | Spinner and bar with "Downloading… N%", then "Soloist downloaded" with a tick and "Works for N more days". Logcat `SoloistDownload`: "Soloist downloaded (… bytes)". | yes |
+| 12.3 | Sign-in row says to pick "*phone* (BitChord Spot)". Open a Spotify app on the same Wi-Fi (another phone, a computer, or this phone's Spotify app), devices button, choose it. | Within seconds the row reads "Signed in as …" with a tick. Logcat `Soloist`: "signed in"; `SoloistZeroConf`: "announced …". | yes |
+| 12.4 | Force-stop, reopen. Play a song on the account librespot is refused on (the owner's). | It plays, no "Spotify refused…". Logcat `Soloist`: "play spotify:track:… at 0 ms"; `SoloistAudio`: "stream: 44100 Hz, 2 ch, float", "spotify:track:… begins at 0 ms". | yes |
+| 12.5 | Seek forward and back several times, mid-song. | Each seek lands where asked within about a second; no old audio heard after the seek. `SoloistAudio`: "… begins at <ms>". | yes |
+| 12.6 | Next, previous, pick a song in the queue. | Each starts within about a second and plays from its start. | yes |
+| 12.7 | Crossfade 0, play an album with continuous tracks (a live or mixed album) to the end of a track. | Gapless: no silence or click between tracks; no bit of an unrelated song at a track's end. | yes |
+| 12.8 | Equaliser preset, then Crossfade 8 s across two Soloist songs, then Automix on. | The equaliser changes Soloist's sound; transitions blend as with librespot (9.3–9.6). | yes |
+| 12.9 | Lock the screen with a queue playing, leave 15 min. | Plays on through several tracks; lock screen and notification controls work. | yes |
+| 12.10 | Pause, wait 2 minutes, play. | Resumes from the same place at once. Logcat `SoloistAudio`: "pausing Soloist" after ~20 s, "Soloist goes on" on play. | yes |
+| 12.11 | Soloist build update: on the Spotify page tap "Soloist downloaded" (checks for a new build). | "Downloading…" then back to downloaded if Spotify has a newer build; otherwise it stays as it was (304). The next launch uses the new build. | yes |
+| 12.12 | Fallback: Change the Soloist key and leave it empty (or a phone without Soloist set up). Play a song. | librespot plays as before (on a refused account: the refusal notice). Logcat: no `Soloist` "play" lines. | yes |
+| 12.13 | Download a song, then play it with Soloist set up; play a podcast episode; airplane mode with downloads. | librespot plays all three (downloads, episodes and offline never go to Soloist). | yes |
+| 12.14 | Turn Crossfade on in the Spotify app's own playback settings, play two songs here. | If the end of a song carries the start of an unrelated one, that is Spotify's crossfade: logcat `Soloist` warns "the account has Spotify's own crossfade on". Turn it off. | yes |
+| 12.15 | On the account librespot is refused on, with Soloist **not** set up, play a song. | It stops on that song with "Spotify refuses this account in players like this one. Set up Soloist, Spotify's own player, to play it: Settings, Account & integrations, Spotify." Following that path reaches Soloist's steps. | yes |
+| 12.16 | Same account, Soloist set up, force-stop, play a song at once. | Soloist plays it (it may take up to ~30 s on a cold start; no refusal notice). Play a podcast episode: it stops with "…Soloist couldn't take this one. Check Soloist in Settings, Account & integrations, Spotify." | yes |
+
+Code: `playback/soloist/`, `LibrespotDataSource.startOnSoloist`,
+`LibrespotPcm.markSoloist` / `offerSoloist`, `ui/screens/SoloistSetup.kt`.
 
 ---
 

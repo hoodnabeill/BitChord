@@ -10,7 +10,7 @@ account underneath it. It plays the music itself, the way the open-source app
 [librespot](https://github.com/librespot-org/librespot) decodes Spotify tracks
 straight into BitChord's own player. The official Spotify app is not needed.
 
-[**Download**](#spot-download) · [**First launch**](#spot-first-launch) · [**Disclaimer**](#spot-disclaimer) · [**Credits**](#spot-credits) · [**Building**](#spot-building)
+[**Download**](#spot-download) · [**First launch**](#spot-first-launch) · [**Soloist**](#spot-soloist) · [**Disclaimer**](#spot-disclaimer) · [**Credits**](#spot-credits) · [**Building**](#spot-building)
 
 > [!CAUTION]
 > BitChord Spot re-implements Spotify's protocol, which Spotify's Terms of
@@ -61,6 +61,47 @@ keeps them). What doesn't: anything that needed YouTube Music or a YouTube
 stream (music videos, Listen Together, YouTube-only options) and local files;
 their entry points are hidden.
 
+## <a id="spot-soloist"></a>If Spotify refuses your account: Soloist
+
+Some Spotify accounts, mostly newer ones, are refused every audio key in
+players like this one (librespot issue #1649, no fix upstream): they can sign
+in and browse but not play a song. BitChord Spot then says "Spotify refuses
+this account in players like this one" and points you to **Soloist**,
+Spotify's own headless player for Linux on 64-bit ARM, which it can run inside
+the app the way Square does. Soloist's audio goes into BitChord's own player,
+so the queue, notification, lock screen, equaliser and crossfade work as for
+any song. Soloist is optional; on an account that plays fine you can skip it.
+
+- **Soloist is Spotify's software and is never part of BitChord Spot.** It is
+  not in the APK and not in this repository, and it is never redistributed.
+  The app downloads it on your phone from Spotify's own CDN
+  (`soloist-builds.spotifycdn.com`), and again when Spotify publishes a new
+  build (each build stops working about 90 days after its release).
+- It needs **your own Soloist key**, from
+  [developer.spotify.com/dashboard/soloist](https://developer.spotify.com/dashboard/soloist)
+  (signed in with your Premium account). The key stays in the app's private
+  storage and is used under Spotify's terms for Soloist.
+- Set it up in Settings > Account & integrations > Spotify, under "Spotify's
+  own player": paste the key and press **Save key**, tap **Download Soloist**
+  (about 13 MB), then open a Spotify app on the **same Wi-Fi** (on this phone
+  or another device), tap the devices button and pick "*your phone* (BitChord
+  Spot)". That pairing is needed once; Soloist keeps its own sign-in.
+- librespot stays: it plays when Soloist is not set up or can't take a song,
+  and it always plays downloads, podcasts and anything offline. To stop using
+  Soloist, press Change next to the saved key and leave the field empty.
+- If your account has **Crossfade** on in a Spotify app's playback settings,
+  turn it off: Soloist would mix songs itself, and BitChord makes its own.
+- Soloist runs on a small runtime ported from Square
+  (`app/src/soloist/jniLibs/arm64-v8a/libsq*.so`, sources in `soloist/`). Six
+  of those libraries are the **GNU C Library** from Debian's
+  `glibc 2.41-12+deb13u5` (arm64), under the **LGPL-2.1-or-later**: its
+  source is Debian's source package of that version
+  (`apt-get source glibc=2.41-12+deb13u5`, or snapshot.debian.org), and the
+  only changes are the byte patches listed in `soloist/README.md`.
+  `libsqgcc.so` and `libsqatomic.so` are Debian's libgcc_s and libatomic
+  (GPL-3.0 with the GCC Runtime Library Exception). More in
+  [docs/SOLOIST.md](docs/SOLOIST.md).
+
 ## <a id="spot-disclaimer"></a>Disclaimer
 
 BitChord Spot is not affiliated with, endorsed by or connected to Spotify,
@@ -83,7 +124,8 @@ Square. Spotify is a trademark of Spotify AB.
 - **[Square](https://github.com/Lelonio/Square)** by Lelonio and
   contributors, GPL-3.0. The native playback core in `native/`, its Kotlin
   bindings, the browser sign-in, the downloads and the Client ID setup's steps
-  are ported from Square. Its licence is kept in `native/LICENSE-Square`.
+  and the Soloist runtime and player (`soloist/`, `playback/soloist/`) are
+  ported from Square. Its licence is kept in `native/LICENSE-Square`.
 - **[librespot](https://github.com/librespot-org/librespot)** by Paul Lietar
   and the librespot contributors, MIT. The Spotify engine, vendored with
   Square's patches in `native/vendor/` (licence in

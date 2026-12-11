@@ -19,6 +19,7 @@ import com.music.bitchord.data.settings.AppSettings
 import com.music.bitchord.download.SpotifyDownloads
 import com.music.bitchord.playback.AudioOutputStatus
 import com.music.bitchord.playback.AudioRouting
+import com.music.bitchord.playback.soloist.SoloistEngine
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -87,6 +88,10 @@ object LibrespotSession {
     @Volatile
     private var keyPrefs: android.content.SharedPreferences? = null
 
+    /** For [messageFor]'s Soloist check; set by [remember]. */
+    @Volatile
+    private var keyContext: Context? = null
+
     private val _accountRefusal = MutableStateFlow(false)
 
     /**
@@ -133,10 +138,13 @@ object LibrespotSession {
      * play it. Kept across restarts; forgotten when a song streams, when a key
      * comes back, or when playback is signed out.
      *
-     * The hook for Soloist (Spotify's own player, coming in Settings, Spotify):
-     * when this is true, playback can be routed there instead of through
-     * [LibrespotDataSource]. Soloist should still let the engine try now and
-     * then (or offer a way back), since only a song streaming here clears it.
+     * Where this meets Soloist (Spotify's own player, phase S): when Soloist is
+     * set up, [LibrespotDataSource] plays streamed songs through it whatever
+     * this says, and while this is true it waits longer for Soloist to come up,
+     * since the engine would only be refused. Downloads, episodes and a song
+     * Soloist gives up on still go to the engine, which is how a song
+     * streaming here can clear this. The refusal notice points to Soloist's
+     * setup, or to Soloist itself once it is set up ([messageFor]).
      * Cheap; safe on any thread.
      */
     fun accountRefused(context: Context): Boolean {
@@ -150,6 +158,7 @@ object LibrespotSession {
 
     /** Loads the kept account refusal the first time a context comes by. */
     private fun remember(context: Context) {
+        if (keyContext == null) keyContext = context.applicationContext
         if (keyPrefs != null) return
         synchronized(keyLock) {
             if (keyPrefs != null) return
@@ -220,7 +229,14 @@ object LibrespotSession {
     @StringRes
     private fun messageFor(notice: KeyRefusals.Notice): Int = when (notice) {
         KeyRefusals.Notice.NOW -> R.string.spotify_keys_refused
-        KeyRefusals.Notice.ACCOUNT -> R.string.spotify_keys_refused_account
+        // Refused to the account: set Soloist up, or, when it is, this song
+        // was one Soloist does not play (an episode, a download, one it gave up on).
+        KeyRefusals.Notice.ACCOUNT ->
+            if (keyContext?.let { runCatching { SoloistEngine.isSetUp(it) }.getOrDefault(false) } == true) {
+                R.string.spotify_keys_refused_soloist
+            } else {
+                R.string.spotify_keys_refused_account
+            }
     }
 
     /** Caller holds [keyLock]. Writes the account flag through, if it changed. */

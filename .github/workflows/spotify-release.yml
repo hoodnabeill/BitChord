@@ -185,10 +185,16 @@ jobs:
             echo "::error::$APK is $PKG, not $APPLICATION_ID"
             exit 1
           fi
-          if ! unzip -l "$APK" | grep -q 'lib/arm64-v8a/libbitchordcore.so'; then
-            echo "::error::libbitchordcore.so is missing from $APK"
-            exit 1
-          fi
+          # The librespot core (cargoBuild, above) and Soloist's runtime
+          # (committed prebuilt in app/src/soloist/jniLibs, packaged by the
+          # same Gradle build): the same list spotify-port.yml checks.
+          for lib in libbitchordcore.so libsqlaunch.so libsqld.so libsqc.so libsqm.so libsqpthread.so \
+                     libsqdl.so libsqrt.so libsqgcc.so libsqatomic.so libsqpulse.so libsqaudit.so libsqguard.so; do
+            if ! unzip -l "$APK" | grep -q "lib/arm64-v8a/$lib"; then
+              echo "::error::$lib is missing from $APK"
+              exit 1
+            fi
+          done
           CERTS="$("$BT/apksigner" verify --print-certs "$APK")"
           echo "$CERTS"
           DIGEST="$(echo "$CERTS" | sed -n 's/^Signer.*certificate SHA-256 digest: //p' | head -n1)"

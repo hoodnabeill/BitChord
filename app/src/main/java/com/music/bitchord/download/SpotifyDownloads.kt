@@ -187,6 +187,31 @@ internal object SpotifyDownloads {
         DownloadQuality.HIGH, DownloadQuality.LOSSLESS -> 320
     }
 
+    /**
+     * Whether [uri] (a `spotify:track:` uri) is downloaded here: its sidecar
+     * is where downloads.rs keeps it, under the track's base-16 id. Such a
+     * track is played by librespot from its file, never by Soloist (phase S).
+     */
+    fun isDownloaded(context: Context, uri: String): Boolean {
+        val id = base16Of(uri.substringAfterLast(':')) ?: return false
+        return File(File(File(root(context), "meta"), id.substring(0, 2)), id.substring(2) + ".json").exists()
+    }
+
+    /** A Spotify base-62 id as the 32 hex digits librespot's `SpotifyId::to_base16` gives. */
+    private fun base16Of(base62: String): String? {
+        if (base62.length != 22) return null
+        var value = java.math.BigInteger.ZERO
+        val radix = java.math.BigInteger.valueOf(62)
+        for (c in base62) {
+            val digit = BASE62.indexOf(c)
+            if (digit < 0) return null
+            value = value.multiply(radix).add(java.math.BigInteger.valueOf(digit.toLong()))
+        }
+        return value.toString(16).padStart(32, '0').takeIf { it.length == 32 }
+    }
+
+    private const val BASE62 = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
+
     /** `<root>/audio/<xx>/<rest of the id>`, as downloads.rs lays it out. */
     private fun audioFile(context: Context, trackId: String): File? {
         if (trackId.length < 3) return null

@@ -1456,6 +1456,13 @@ class PlaybackService : MediaLibraryService() {
         measuredBitrateCache.clear()
         QualityUpgrade.forgetLastSession()
 
+        // Spotify's Soloist, when it is set up, is started now so it has
+        // signed in and is known to the account by the first song (phase S).
+        val app = applicationContext
+        kotlin.concurrent.thread(name = "soloist-start") {
+            runCatching { com.music.bitchord.playback.soloist.SoloistEngine.startIfPossible(app) }
+        }
+
         setMediaNotificationProvider(
             DefaultMediaNotificationProvider.Builder(this)
                 .setChannelId(CHANNEL_ID)

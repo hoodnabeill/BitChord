@@ -41,6 +41,12 @@ import kotlin.math.min
  *
  * [start], [stop], [mark], [write] and [writeVoice] are called from native
  * code by name and signature; keep them in step with `native/src/sink.rs`.
+ *
+ * Phase S: Spotify's Soloist (see `playback/soloist/`) is a second decoder
+ * that feeds the same reads. A read is begun for one of the two ([begin]'s
+ * `soloist`), and only that one's audio lands in it: librespot's calls skip a
+ * Soloist read, and Soloist's PCM comes through [markSoloist] and
+ * [offerSoloist], which name the read they are for.
  */
 @Keep
 object LibrespotPcm {
@@ -88,7 +94,7 @@ object LibrespotPcm {
     class Unavailable(uri: String) : IOException("Spotify can't play $uri")
 
     /** One reader's request: a track from a place, and the audio kept for it. */
-    private class Read(val id: Long, val uri: String, val wantByte: Long, now: Long) {
+    private class Read(val id: Long, val uri: String, val wantByte: Long, now: Long, val soloist: Boolean) {
         val ring = ByteArray(CAPACITY)
         var head = 0
         var count = 0
@@ -156,9 +162,9 @@ object LibrespotPcm {
      *
      * @return the read's id, for every later call
      */
-    fun begin(uri: String, fromByte: Long): Long {
+    fun begin(uri: String, fromByte: Long, soloist: Boolean = false): Long {
         synchronized(lock) {
-            val read = Read(++tokens, uri, fromByte.coerceAtLeast(0), SystemClock.elapsedRealtime())
+            val read = Read(++tokens, uri, fromByte.coerceAtLeast(0), SystemClock.elapsedRealtime(), soloist)
             reads[read.id] = read
             try {
                 awaitEngine()
@@ -283,7 +289,7 @@ object LibrespotPcm {
     fun onEngineEvent(type: String, uri: String) {
         synchronized(lock) {
             val read = owner ?: return
-            if (uri != read.uri) return
+            if (read.soloist || uri != read.uri) return
             when (type) {
                 // Only near the end: a late event about the previous play of
                 // this same song (repeat, a seek back from its end) must not
@@ -313,6 +319,14 @@ object LibrespotPcm {
     fun mark(uri: String, positionMs: Long, durationMsOfTrack: Long) {
         synchronized(lock) {
             val read = owner ?: return
+            if (read.soloist) return
+            markRead(read, uri, positionMs, durationMsOfTrack)
+        }
+    }
+
+    /** Under [lock]. [mark] for [read]. */
+    private fun markRead(read: Read, uri: String, positionMs: Long, durationMsOfTrack: Long) {
+        run {
             val markByte = msToByte(positionMs)
             if (!read.accepting) {
                 if (uri != read.uri) return
@@ -367,6 +381,8 @@ object LibrespotPcm {
     /** Under [lock]. False when the engine is decoding for nobody at all. */
     private fun append(bytes: ByteArray, size: Int): Boolean {
         val read = owner ?: return false
+        // Soloist decodes for this read: librespot has nothing to give it.
+        if (read.soloist) return false
         if (!read.accepting) return true
         var at = 0
         if (read.skip > 0) {
@@ -401,6 +417,103 @@ object LibrespotPcm {
             lock.notifyAll()
         }
         return true
+    }
+
+    // ---- Called by Soloist's audio reader (playback/soloist/SoloistAudio) ---
+
+    /** Whether read [id] is the one the decoders work for, and is Soloist's. */
+    fun isSoloistOwner(id: Long): Boolean = synchronized(lock) { owner?.let { it.id == id && it.soloist } == true }
+
+    /**
+     * [mark] for Soloist: the PCM [offerSoloist] hands over next for read [id]
+     * is [uri] from [positionMs]. False when [id] is no longer the read
+     * Soloist decodes for, or the mark is not the answer to it.
+     */
+    fun markSoloist(id: Long, uri: String, positionMs: Long, durationMsOfTrack: Long): Boolean {
+        synchronized(lock) {
+            val read = owner?.takeIf { it.id == id && it.soloist } ?: return false
+            markRead(read, uri, positionMs, durationMsOfTrack)
+            return read.accepting
+        }
+    }
+
+    /**
+     * Soloist's 16-bit stereo 44.1 kHz PCM for read [id]: as much of
+     * [bytes] (from [from], [size] long) as fits, waiting up to [waitMs] for
+     * room. Bytes before the asked-for place or past the song's end count as
+     * taken (they are dropped).
+     *
+     * @return how many bytes were taken, or -1 when [id] is no longer the read
+     *   Soloist decodes for (or stopped keeping audio): the caller drops the rest
+     */
+    fun offerSoloist(id: Long, bytes: ByteArray, from: Int, size: Int, waitMs: Long): Int {
+        synchronized(lock) {
+            val deadline = SystemClock.elapsedRealtime() + waitMs
+            var at = from
+            val end = from + size
+            while (at < end) {
+                val read = owner?.takeIf { it.id == id && it.soloist && it.accepting } ?: return -1
+                if (read.skip > 0) {
+                    val dropped = min(read.skip, (end - at).toLong()).toInt()
+                    read.skip -= dropped
+                    at += dropped
+                    continue
+                }
+                val room = read.expectedBytes - read.cursor
+                if (room <= 0) return end - from
+                val space = CAPACITY - read.count
+                if (space == 0) {
+                    val left = deadline - SystemClock.elapsedRealtime()
+                    if (left <= 0) break
+                    try {
+                        lock.wait(min(left, 200L))
+                    } catch (_: InterruptedException) {
+                        Thread.currentThread().interrupt()
+                        return -1
+                    }
+                    continue
+                }
+                val n = min(min(space, end - at).toLong(), room).toInt()
+                val tail = (read.head + read.count) % CAPACITY
+                val first = min(n, CAPACITY - tail)
+                System.arraycopy(bytes, at, read.ring, tail, first)
+                if (n > first) System.arraycopy(bytes, at + first, read.ring, 0, n - first)
+                read.count += n
+                at += n
+                read.cursor += n
+                read.lastProgressAt = SystemClock.elapsedRealtime()
+                lock.notifyAll()
+            }
+            return at - from
+        }
+    }
+
+    /**
+     * Soloist's music broke off under read [id] with no command of ours
+     * behind it (a flush or a new stream: its song ended into another, or
+     * something else moved it). Near the song's end the song is over, and the
+     * rest is silence; anywhere else the reader asks for its place again.
+     */
+    fun soloistBroke(id: Long) {
+        synchronized(lock) {
+            val read = owner?.takeIf { it.id == id && it.soloist && it.accepting } ?: return
+            if (read.cursor >= read.expectedBytes - NEAR_END_BYTES) {
+                read.ended = true
+            } else {
+                read.failure = Stalled()
+            }
+            lock.notifyAll()
+        }
+    }
+
+    /** Soloist refused or never started read [id]'s song: its start gives up now rather than waiting out the timeout. */
+    fun soloistFailed(id: Long, error: IOException) {
+        synchronized(lock) {
+            val read = reads[id] ?: return
+            if (read.accepting) return
+            read.failure = error
+            lock.notifyAll()
+        }
     }
 
     /** Under [lock]. */

@@ -166,6 +166,13 @@ android {
             java.srcDir("../wearos/protocol")
             // libbitchordcore.so, cross-compiled by the cargoBuild task below.
             jniLibs.srcDir(rustJniLibsDir)
+            // Soloist's runtime, as Square ships it (github.com/Lelonio/Square,
+            // GPL-3.0): glibc's loader and libraries (patched), libpulse, the
+            // seccomp helpers and the memfd launcher, committed prebuilt and
+            // named lib*.so so the installer puts them in the native library
+            // dir, the one place an app targeting API 29+ may run code from.
+            // arm64-v8a only. See soloist/README.md and docs/SOLOIST.md.
+            jniLibs.srcDir("src/soloist/jniLibs")
         }
     }
 
@@ -292,6 +299,11 @@ android {
             // The Rust core is already stripped by its release profile
             // (native/Cargo.toml); AGP has nothing left to strip.
             keepDebugSymbols += "**/libbitchordcore.so"
+            // Soloist's patched glibc and helpers go in byte for byte.
+            keepDebugSymbols += "**/libsq*.so"
+            // Extracted to the native library dir at install, where Soloist's
+            // loader and libraries run from; left inside the APK they could not.
+            useLegacyPackaging = true
         }
         resources {
             // SMBJ's BouncyCastle and jspecify both ship this descriptor.
